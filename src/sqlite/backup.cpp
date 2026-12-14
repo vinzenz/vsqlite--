@@ -2,12 +2,14 @@
 #include <sqlite/connection.hpp>
 #include <sqlite/private/private_accessor.hpp>
 #include <sqlite/database_exception.hpp>
+#include <sqlite/private/connection_state.hpp>
 #include <sqlite3.h>
 
 namespace sqlite {
 inline namespace v2 {
     backup::backup(connection &conn_to, connection &conn_from) :
-        m_pBackup(NULL), m_conn_to(conn_to) {
+        m_pBackup(NULL), m_to(private_accessor::state(conn_to)),
+        m_from(private_accessor::state(conn_from)) {
         private_accessor::acccess_check(conn_to);
         private_accessor::acccess_check(conn_from);
 
@@ -59,7 +61,7 @@ inline namespace v2 {
     }
 
     sqlite3 *backup::get_to_handle() const {
-        return private_accessor::get_handle(m_conn_to);
+        return m_to->handle;
     }
 } // namespace v2
 } // namespace sqlite

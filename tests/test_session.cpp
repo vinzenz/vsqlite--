@@ -5,6 +5,7 @@
 #include <sqlite/execute.hpp>
 #include <sqlite/session.hpp>
 
+#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -384,4 +385,47 @@ TEST(SessionTest, AbortedApplyRollsBackEarlierChanges) {
         ASSERT_TRUE(res->next_row());
         EXPECT_EQ(res->get<std::string>(0), "original");
     }
+}
+
+TEST(SessionTest, SessionMayOutliveItsConnectionFacade) {
+    // Regression: the session kept a plain connection pointer, so destroying
+    // the facade first closed the native handle and sqlite3session_delete
+    // then read freed memory (heap-use-after-free under ASan).
+    VSQLITE_REQUIRE_SESSIONS_SUPPORTED();
+    auto conn = std::make_unique<sqlite::connection>(":memory:");
+    sqlite::execute(*conn, "CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT);", true);
+    auto session = std::make_unique<sqlite::session>(*conn);
+    session->attach_all();
+    sqlite::execute(*conn, "INSERT INTO notes(body) VALUES ('kept');", true);
+    conn.reset();
+
+    // The session still owns a usable native handle.
+    auto changeset = session->changeset();
+    EXPECT_FALSE(changeset.empty());
+    session.reset();
+
+    sqlite::connection consumer(":memory:");
+    sqlite::execute(consumer, "CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT);", true);
+    sqlite::apply_changeset(consumer, changeset);
+    sqlite::query q(consumer, "SELECT body FROM notes;");
+    auto res = q.get_result();
+    ASSERT_TRUE(res->next_row());
+    EXPECT_EQ(res->get<std::string>(0), "kept");
+}
+
+TEST(SessionTest, MovedSessionKeepsRecording) {
+    VSQLITE_REQUIRE_SESSIONS_SUPPORTED();
+    sqlite::connection conn(":memory:");
+    sqlite::execute(conn, "CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT);", true);
+    sqlite::session first(conn);
+    first.attach_all();
+    sqlite::session second = std::move(first);
+    EXPECT_EQ(first.native_handle(), nullptr);
+    EXPECT_THROW(first.changeset(), sqlite::database_exception);
+    sqlite::execute(conn, "INSERT INTO notes(body) VALUES ('moved');", true);
+    EXPECT_FALSE(second.changeset().empty());
+    // Move-assigning over a live session deletes the old one first.
+    sqlite::session third(conn);
+    third = std::move(second);
+    EXPECT_FALSE(third.changeset().empty());
 }

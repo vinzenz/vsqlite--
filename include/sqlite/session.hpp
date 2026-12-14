@@ -34,6 +34,7 @@
 #define GUARD_SQLITE_SESSION_HPP_INCLUDED
 
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -60,6 +61,7 @@
 namespace sqlite {
 inline namespace v2 {
     struct connection;
+    struct connection_state;
 
     /// Configuration flags supplied when opening a new change session.
     struct session_options {
@@ -71,8 +73,15 @@ inline namespace v2 {
      *
      * Call `attach()` or `attach_all()` to declare which tables to monitor, then retrieve
      * accumulated changes via `changeset()` / `patchset()`.
+     *
+     * A session keeps the native handle of its connection alive until the session is destroyed,
+     * so destroying the connection facade first is safe. Like its connection, a session must
+     * not be used from two threads at once.
      */
     struct session {
+        /// Starts recording changes to @p schema of @p con.
+        /// \throws database_exception if sessions are not available in this build, or
+        /// database_exception_code if SQLite cannot create the session.
         session(connection &con, std::string_view schema = "main", session_options options = {});
         ~session();
 
@@ -82,20 +91,26 @@ inline namespace v2 {
         session(session const &)            = delete;
         session &operator=(session const &) = delete;
 
+        /// Records changes to @p table (an empty name records every table, like attach_all()).
         void attach(std::string_view table);
+        /// Records changes to every table of the session's schema, including tables created later.
         void attach_all();
+        /// Pauses (\c false) or resumes (\c true) recording; sessions start enabled.
         void enable(bool value);
+        /// Marks subsequently recorded changes as indirect (\c true) or direct (\c false).
         void set_indirect(bool value);
         /// Serializes the recorded changes in the standard changeset format.
         std::vector<unsigned char> changeset();
         /// Serializes the recorded changes in the smaller patchset format.
         std::vector<unsigned char> patchset();
 
+        /// Returns the underlying `sqlite3_session *`, or null for a moved-from session.
         void *native_handle() const noexcept;
 
     private:
         std::vector<unsigned char> collect(bool patchset);
-        connection *con_;
+        void destroy() noexcept;
+        std::shared_ptr<connection_state> state_; ///< keeps the native handle alive
         void *handle_;
     };
 

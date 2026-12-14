@@ -6,6 +6,8 @@
 #include <sqlite/database_exception.hpp>
 #include <sqlite/execute.hpp>
 
+#include <memory>
+
 using namespace testhelpers;
 
 TEST(BackupTest, CopiesBetweenDatabases) {
@@ -88,4 +90,30 @@ TEST(BackupTest, DestructorFinishesFailedBackupWithoutExplicitFinish) {
     EXPECT_THROW(job.step(), sqlite::database_exception);
     // No explicit finish() here: the destructor releases the failed backup and
     // must survive the error it reports.
+}
+
+TEST(BackupTest, BackupMayOutliveItsConnectionFacades) {
+    // The backup used to keep only a reference to the destination facade and a
+    // raw source handle, so destroying either facade first left it with freed
+    // connections. It now keeps both native handles alive.
+    TempFile src_file("backup_outlive_src");
+    TempFile dst_file("backup_outlive_dst");
+    auto src = std::make_unique<sqlite::connection>(src_file.string());
+    sqlite::execute(*src, "CREATE TABLE data(id INTEGER PRIMARY KEY, value TEXT);", true);
+    sqlite::execute(*src, "INSERT INTO data(value) VALUES ('one'), ('two'), ('three');", true);
+    auto dst = std::make_unique<sqlite::connection>(dst_file.string());
+
+    auto job = std::make_unique<sqlite::backup>(*dst, *src);
+    src.reset();
+    dst.reset();
+    while (job->step(1)) {
+    }
+    job->finish();
+    job.reset();
+
+    sqlite::connection check(dst_file.string());
+    sqlite::query q(check, "SELECT COUNT(*) FROM data;");
+    auto res = q.get_result();
+    ASSERT_TRUE(res->next_row());
+    EXPECT_EQ(res->get<int>(0), 3);
 }

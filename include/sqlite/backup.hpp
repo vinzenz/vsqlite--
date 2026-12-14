@@ -1,6 +1,7 @@
 #ifndef GUARD_SQLITE_BACKUP_HPP_INCLUDED
 #define GUARD_SQLITE_BACKUP_HPP_INCLUDED
 
+#include <memory>
 #include <sqlite/connection.hpp>
 
 /**
@@ -10,6 +11,9 @@
  * The wrapper exposes a minimal RAII interface for copying database pages between two
  * `sqlite::connection` instances, allowing applications to checkpoint or snapshot data
  * without dropping down to the raw `sqlite3_backup` C primitives.
+ *
+ * A backup keeps the native handles of both connections alive until it is finished or
+ * destroyed, so it stays safe to use even if a connection facade is destroyed first.
  */
 
 struct sqlite3_backup;
@@ -17,7 +21,9 @@ struct sqlite3_backup;
 namespace sqlite {
 inline namespace v2 {
     /** \brief \a backup is a class for representing SQLite backup operations
-     * An object of this class is not copyable
+     * of the \c main database. An object of this class is not copyable.
+     *
+     * Like the connections it uses, a backup must not be used from two threads at once.
      */
     struct backup {
         /** \brief \a backup constructor
@@ -36,9 +42,14 @@ inline namespace v2 {
         ~backup();
 
         /** \brief Do a backup step
-         * \param nPage the number of pages to backup in this step. If a
-         *        negative integer is given, all pages are backuped. If this
+         * \param nPage the number of pages to copy in this step. If a
+         *        negative integer is given, all remaining pages are copied. If this
          *        parameter is omitted, -1 is used.
+         * \return \c true if more pages remain to be copied, \c false once the
+         *         backup is complete.
+         * \throws database_exception_code if SQLite reports an error, including
+         *         SQLITE_BUSY or SQLITE_LOCKED when a database is in use; such steps
+         *         can be retried later.
          */
         bool step(int nPage = -1);
 
@@ -53,7 +64,8 @@ inline namespace v2 {
 
     private:
         sqlite3_backup *m_pBackup;
-        connection &m_conn_to;
+        std::shared_ptr<connection_state> m_to;   ///< keeps the destination handle alive
+        std::shared_ptr<connection_state> m_from; ///< keeps the source handle alive
     };
 } // namespace v2
 } // namespace sqlite

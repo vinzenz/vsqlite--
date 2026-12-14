@@ -40,6 +40,7 @@
 
 #include <sqlite/connection.hpp>
 #include <sqlite/database_exception.hpp>
+#include <sqlite/private/connection_state.hpp>
 #include <sqlite/private/private_accessor.hpp>
 #include <sqlite/session.hpp>
 
@@ -255,7 +256,7 @@ inline namespace v2 {
     }
 
     session::session(connection &con, std::string_view schema, session_options options) :
-        con_(&con), handle_(nullptr) {
+        state_(private_accessor::state(con)), handle_(nullptr) {
         ensure_session_available();
         sqlite3_session *raw = nullptr;
         auto normalized      = normalize_schema(schema);
@@ -271,30 +272,31 @@ inline namespace v2 {
     }
 
     session::~session() {
+        destroy();
+    }
+
+    // sqlite3session_delete must run while the database handle is still open; the
+    // retained state guarantees that, and it is released only afterwards.
+    void session::destroy() noexcept {
         if (handle_) {
             if (auto destroy_fn = session_symbols().destroy) {
                 destroy_fn(static_cast<sqlite3_session *>(handle_));
             }
         }
         handle_ = nullptr;
-        con_    = nullptr;
+        state_.reset();
     }
 
-    session::session(session &&other) noexcept : con_(other.con_), handle_(other.handle_) {
-        other.con_    = nullptr;
+    session::session(session &&other) noexcept :
+        state_(std::move(other.state_)), handle_(other.handle_) {
         other.handle_ = nullptr;
     }
 
     session &session::operator=(session &&other) noexcept {
         if (this != &other) {
-            if (handle_) {
-                if (auto destroy_fn = session_symbols().destroy) {
-                    destroy_fn(static_cast<sqlite3_session *>(handle_));
-                }
-            }
-            con_          = other.con_;
+            destroy();
+            state_        = std::move(other.state_);
             handle_       = other.handle_;
-            other.con_    = nullptr;
             other.handle_ = nullptr;
         }
         return *this;
@@ -311,7 +313,7 @@ inline namespace v2 {
                                        owned.empty() ? nullptr : owned.c_str())
                                       : SQLITE_ERROR;
         if (rc != SQLITE_OK) {
-            throw database_exception_code(sqlite3_errmsg(handle(*con_)), rc);
+            throw database_exception_code(sqlite3_errmsg(state_->handle), rc);
         }
     }
 
@@ -352,7 +354,7 @@ inline namespace v2 {
             rc = change_fn ? change_fn(static_cast<sqlite3_session *>(handle_), &size, &data)
                            : SQLITE_ERROR;
         }
-        return take_buffer(rc, size, data, sqlite3_errmsg(handle(*con_)));
+        return take_buffer(rc, size, data, sqlite3_errmsg(state_->handle));
     }
 
     std::vector<unsigned char> session::changeset() {
