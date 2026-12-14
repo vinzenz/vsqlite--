@@ -32,6 +32,7 @@
 ##############################################################################*/
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -392,6 +393,12 @@ inline namespace v2 {
         auto apply_fn = session_symbols().apply_changeset;
         if (!apply_fn) {
             throw database_exception(kSessionsUnavailable);
+        }
+        if (data.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            // sqlite3changeset_apply takes the size as int; never let it truncate.
+            throw database_exception_code("Changeset exceeds the 2 GiB limit of "
+                                          "sqlite3changeset_apply",
+                                          SQLITE_TOOBIG);
         }
         conflict_context context;
         context.handler = std::move(handler);

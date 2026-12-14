@@ -207,11 +207,13 @@ inline namespace v2 {
                 if (adapted.is_null()) {
                     throw_null_argument_error();
                 }
-                auto const len   = adapted.byte_count();
+                // SQLite's documented safe order: fetch the pointer first, then the
+                // size, so a type conversion cannot invalidate the length.
                 auto const *text = adapted.text_value();
                 if (!text) {
                     return std::string_view();
                 }
+                auto const len = adapted.byte_count();
                 return std::string_view(text, static_cast<std::size_t>(len));
             }
         };
@@ -231,8 +233,11 @@ inline namespace v2 {
                 if (adapted.is_null()) {
                     throw_null_argument_error();
                 }
-                auto const len   = adapted.byte_count();
-                auto const *data = adapted.blob_value();
+                auto const *data = adapted.blob_value(); // pointer first, then size
+                if (!data) {
+                    return {};
+                }
+                auto const len = adapted.byte_count();
                 return std::span<const unsigned char>(data, static_cast<std::size_t>(len));
             }
         };

@@ -10,12 +10,19 @@
 
 #include <chrono>
 #include <cstddef>
+#include <limits>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/mman.h>
+#define VSQLITE_TEST_HAVE_MMAP 1
+#endif
 
 using namespace testhelpers;
 
@@ -453,3 +460,86 @@ TEST(ConversionBorrowedTest, OwningAccessCopiesWhileBorrowedAccessIsRowBound) {
     EXPECT_EQ(owned_text, "owned");
     EXPECT_EQ(owned_blob, (std::vector<unsigned char>{4, 5, 6}));
 }
+
+#if defined(VSQLITE_TEST_HAVE_MMAP)
+namespace {
+// Reserves a read-only, zero-filled address range without committing memory, so
+// sizes beyond INT_MAX can be passed to the binding layer cheaply. SQLite rejects
+// such values by their length and never touches the pages.
+struct huge_region {
+    explicit huge_region(std::size_t bytes) : size(bytes) {
+        void *mapped = mmap(nullptr, size, PROT_READ,
+                            MAP_PRIVATE | MAP_ANONYMOUS
+#if defined(MAP_NORESERVE)
+                                | MAP_NORESERVE
+#endif
+                            ,
+                            -1, 0);
+        data = mapped == MAP_FAILED ? nullptr : static_cast<char const *>(mapped);
+    }
+    ~huge_region() {
+        if (data != nullptr) {
+            munmap(const_cast<char *>(data), size);
+        }
+    }
+    huge_region(huge_region const &)            = delete;
+    huge_region &operator=(huge_region const &) = delete;
+
+    std::size_t size;
+    char const *data = nullptr;
+};
+
+// 4 GiB + 5: truncated to 32 bits this is 5, which a 32-bit length parameter
+// would silently bind as a 5-byte value.
+constexpr std::uint64_t kBeyond32Bits = (std::uint64_t{1} << 32) + 5;
+
+int error_code_of(std::function<void()> const &fn) {
+    try {
+        fn();
+    } catch (sqlite::database_exception_code const &ex) {
+        return ex.error_code();
+    }
+    return SQLITE_OK;
+}
+} // namespace
+
+// Lengths beyond INT_MAX must reach SQLite unchanged: it rejects them with
+// SQLITE_TOOBIG instead of binding a silently truncated value.
+TEST(ConversionSizeTest, OversizedTextAndBlobBindingsAreRejectedNotTruncated) {
+    if constexpr (sizeof(void *) < 8) {
+        GTEST_SKIP() << "needs a 64-bit address space";
+    }
+    huge_region region(static_cast<std::size_t>(kBeyond32Bits));
+    if (region.data == nullptr) {
+        GTEST_SKIP() << "could not reserve the address range";
+    }
+    sqlite::connection conn(":memory:");
+    sqlite::query text_query(conn, "SELECT length(?)");
+    EXPECT_EQ(error_code_of([&] { text_query % std::string_view(region.data, region.size); }),
+              SQLITE_TOOBIG);
+
+    sqlite::query blob_query(conn, "SELECT length(?)");
+    auto bytes = std::span<const unsigned char>(
+        reinterpret_cast<unsigned char const *>(region.data), region.size);
+    EXPECT_EQ(error_code_of([&] { blob_query % bytes; }), SQLITE_TOOBIG);
+    EXPECT_EQ(error_code_of([&] { blob_query.bind(1, region.data, region.size); }), SQLITE_TOOBIG);
+}
+
+// SQL function results take the same 64-bit path: an oversized result is an
+// SQLITE_TOOBIG error of the statement, not a truncated value.
+TEST(ConversionSizeTest, OversizedFunctionResultIsRejectedNotTruncated) {
+    if constexpr (sizeof(void *) < 8) {
+        GTEST_SKIP() << "needs a 64-bit address space";
+    }
+    huge_region region(static_cast<std::size_t>(kBeyond32Bits));
+    if (region.data == nullptr) {
+        GTEST_SKIP() << "could not reserve the address range";
+    }
+    sqlite::connection conn(":memory:");
+    sqlite::create_function(conn, "huge_text",
+                            [&region]() { return std::string_view(region.data, region.size); });
+    sqlite::query q(conn, "SELECT length(huge_text())");
+    auto res = q.get_result();
+    EXPECT_EQ(error_code_of([&] { res->next_row(); }), SQLITE_TOOBIG);
+}
+#endif

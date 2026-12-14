@@ -209,10 +209,13 @@ inline namespace v2 {
         detail::conversion::column_adapter adapted{m_params->statement, idx};
         if (adapted.is_null())
             return;
-        size_t size = static_cast<size_t>(adapted.byte_count());
+        // SQLite's documented safe order: fetch the pointer first, then the size.
+        void const *data = adapted.blob_value();
+        size_t size      = static_cast<size_t>(adapted.byte_count());
         if (size > buf_size)
             throw buffer_too_small_exception("buffer too small");
-        memcpy(buf, adapted.blob_value(), size);
+        if (size != 0 && data != nullptr)
+            memcpy(buf, data, size);
     }
 
     void result::get_binary(int idx, std::vector<unsigned char> &v) {
@@ -228,7 +231,13 @@ inline namespace v2 {
 
     std::string result::get_column_name(int idx) {
         access_check(idx);
-        return sqlite3_column_name(m_params->statement, idx);
+        char const *name = sqlite3_column_name(m_params->statement, idx);
+        if (name == nullptr) {
+            // sqlite3_column_name only returns NULL when it runs out of memory.
+            throw database_exception_code("Out of memory while reading a column name",
+                                          SQLITE_NOMEM);
+        }
+        return name;
     }
 
     bool result::is_null(int idx) {

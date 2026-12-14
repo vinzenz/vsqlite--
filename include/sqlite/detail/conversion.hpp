@@ -102,17 +102,22 @@ inline namespace v2 {
                 }
 
                 /// Applies the shared empty-value rule: zero-length text binds
-                /// as an empty string, never as NULL.
+                /// as an empty string, never as NULL. The 64-bit length keeps
+                /// sizes beyond INT_MAX intact, so SQLite rejects oversized text
+                /// with SQLITE_TOOBIG instead of truncating it.
                 int bind_text(std::string_view text) const {
-                    return sqlite3_bind_text(stmt, index, data_or_empty(text.data(), text.size()),
-                                             static_cast<int>(text.size()), SQLITE_TRANSIENT);
+                    return sqlite3_bind_text64(stmt, index, data_or_empty(text.data(), text.size()),
+                                               static_cast<sqlite3_uint64>(text.size()),
+                                               SQLITE_TRANSIENT, SQLITE_UTF8);
                 }
 
                 /// Applies the shared empty-value rule: zero-length data binds
-                /// as an empty blob, never as NULL.
+                /// as an empty blob, never as NULL. See bind_text() for the
+                /// 64-bit length.
                 int bind_blob(std::span<const unsigned char> data) const {
-                    return sqlite3_bind_blob(stmt, index, data_or_empty(data.data(), data.size()),
-                                             static_cast<int>(data.size()), SQLITE_TRANSIENT);
+                    return sqlite3_bind_blob64(stmt, index, data_or_empty(data.data(), data.size()),
+                                               static_cast<sqlite3_uint64>(data.size()),
+                                               SQLITE_TRANSIENT);
                 }
             };
 
@@ -206,17 +211,21 @@ inline namespace v2 {
                 }
 
                 /// Applies the shared empty-value rule: zero-length text
-                /// results stay text, never NULL.
+                /// results stay text, never NULL. The 64-bit length lets SQLite
+                /// report oversized results as SQLITE_TOOBIG instead of
+                /// truncating them.
                 void result_text(std::string_view text) const {
-                    sqlite3_result_text(ctx, data_or_empty(text.data(), text.size()),
-                                        static_cast<int>(text.size()), SQLITE_TRANSIENT);
+                    sqlite3_result_text64(ctx, data_or_empty(text.data(), text.size()),
+                                          static_cast<sqlite3_uint64>(text.size()),
+                                          SQLITE_TRANSIENT, SQLITE_UTF8);
                 }
 
                 /// Applies the shared empty-value rule: zero-length blob
-                /// results stay blobs, never NULL.
+                /// results stay blobs, never NULL. See result_text() for the
+                /// 64-bit length.
                 template <typename T> void result_blob(T const *data, std::size_t size) const {
-                    sqlite3_result_blob(ctx, data_or_empty(data, size), static_cast<int>(size),
-                                        SQLITE_TRANSIENT);
+                    sqlite3_result_blob64(ctx, data_or_empty(data, size),
+                                          static_cast<sqlite3_uint64>(size), SQLITE_TRANSIENT);
                 }
             };
 
@@ -240,7 +249,11 @@ inline namespace v2 {
                 if (column.is_null()) {
                     return std::string_view("NULL", 4);
                 }
-                char const *text = column.text_value();
+                char const *text = column.text_value(); // pointer first, then size
+                if (text == nullptr) {
+                    // Only reachable when SQLite runs out of memory converting the value.
+                    return {};
+                }
                 return std::string_view(text, static_cast<std::size_t>(column.byte_count()));
             }
 
@@ -255,8 +268,14 @@ inline namespace v2 {
                 if (column.is_null()) {
                     return {};
                 }
-                std::size_t size = static_cast<std::size_t>(column.byte_count());
-                return std::span<const unsigned char>(column.blob_value(), size);
+                // SQLite's documented safe order: fetch the pointer first, then
+                // the size, so a type conversion cannot invalidate the length.
+                unsigned char const *data = column.blob_value();
+                std::size_t size          = static_cast<std::size_t>(column.byte_count());
+                if (data == nullptr) {
+                    return {};
+                }
+                return std::span<const unsigned char>(data, size);
             }
 
             /// Legacy numeric cast: narrows like a C static_cast, wrapping on

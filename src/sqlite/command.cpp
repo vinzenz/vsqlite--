@@ -261,7 +261,8 @@ inline namespace v2 {
         // empty-value rule: a null pointer binds NULL, matching the
         // historical contract of this lowest-level overload.
         access_check();
-        int err = sqlite3_bind_blob(stmt, idx, v, int(vn), SQLITE_TRANSIENT);
+        int err =
+            sqlite3_bind_blob64(stmt, idx, v, static_cast<sqlite3_uint64>(vn), SQLITE_TRANSIENT);
         if (err != SQLITE_OK)
             throw database_exception_code(sqlite3_errmsg(get_handle()), err, m_sql);
     }
