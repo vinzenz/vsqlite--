@@ -31,6 +31,7 @@
 ##############################################################################*/
 #ifndef GUARD_SQLITE_CONNECTION_HPP_INCLUDED
 #define GUARD_SQLITE_CONNECTION_HPP_INCLUDED
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -240,6 +241,19 @@ inline namespace v2 {
          */
         std::int64_t get_last_insert_rowid();
 
+        /** \brief Sets how long SQLite keeps retrying when the database is locked by
+         * another connection before an operation reports SQLITE_BUSY.
+         *
+         * Wraps sqlite3_busy_timeout(). Without a timeout (the default), a write that
+         * meets another connection's lock fails immediately with SQLITE_BUSY, so set one
+         * whenever several connections - for example those of a connection_pool - work
+         * on the same database file. A zero or negative timeout turns the retrying off.
+         * Timeouts beyond INT_MAX milliseconds are clamped.
+         *
+         * \throws database_exception when the connection is not open.
+         */
+        void set_busy_timeout(std::chrono::milliseconds timeout);
+
         /** \brief Prepares @p sql and returns a move-only \ref prepared_statement.
          *
          * The returned object integrates with the statement cache the same way \ref command
@@ -256,14 +270,16 @@ inline namespace v2 {
         statement_cache_config statement_cache_settings() const;
         void clear_statement_cache();
 
-        /** \brief Installs the hook notified when a statement returned to the
-         * cache is discarded because sqlite3_reset reported an error for its
-         * last evaluation.
+        /** \brief Installs the hook notified when sqlite3_reset reports an error
+         * for a statement that is being returned to the statement cache.
          *
-         * The hook receives the reset error text, is invoked without the cache
-         * lock held from the thread that destroyed the statement's final owner,
-         * and must not throw. Without a hook, reset failures are written to
-         * std::cerr in debug builds and ignored otherwise.
+         * Such an error describes the statement's last evaluation, which the
+         * wrapper already raised to the caller as an exception when it ran. The
+         * reset still rewinds the statement, so it stays eligible for reuse. The
+         * hook receives the error text, is invoked without the cache lock held
+         * from the thread that destroyed the statement's final owner, and must
+         * not throw (exceptions escaping it are ignored). Without a hook these
+         * errors are ignored.
          */
         void set_statement_cache_error_hook(statement_cache_error_hook hook);
 

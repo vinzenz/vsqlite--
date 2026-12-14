@@ -35,15 +35,16 @@
 #include <sqlite/private/statement_cache_seam.hpp>
 #include <sqlite3.h>
 
-#include <iostream>
+#include <atomic>
 #include <new>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
-// Composes the text handed to the error hook when a returned statement cannot
-// be reset cleanly. The error describes the statement's last evaluation, which
-// sqlite3_reset reports again while rewinding it.
+// Composes the text handed to the error hook when a returned statement reports an
+// error while it is reset. The error describes the statement's last evaluation,
+// which sqlite3_reset reports again while rewinding it.
 std::string describe_reset_failure(sqlite3_stmt *stmt, int error_code, std::string_view sql) {
     sqlite3 *db         = sqlite3_db_handle(stmt);
     std::string message = "sqlite3_reset failed with error ";
@@ -51,7 +52,7 @@ std::string describe_reset_failure(sqlite3_stmt *stmt, int error_code, std::stri
     if (db != nullptr) {
         message += " (";
         message += sqlite3_errmsg(db);
-        message += ")";
+        message += ')';
     }
     message += " while returning: ";
     message.append(sql);
@@ -61,20 +62,20 @@ std::string describe_reset_failure(sqlite3_stmt *stmt, int error_code, std::stri
 // The hook is plain diagnostics: it must never turn a cache return into a
 // failure, so exceptions escaping it are swallowed.
 void report_reset_failure(sqlite::statement_cache_error_hook const &hook,
-                          std::string const &message) noexcept {
-    if (hook) {
-        try {
-            hook(message);
-        } catch (...) {
-        }
-        return;
-    }
-#ifndef NDEBUG
+                          std::string message) noexcept {
     try {
-        std::cerr << "vsqlite++: discarded statement after failed reset: " << message << '\n';
-    } catch (...) {
+        hook(std::move(message));
+    } catch (...) { // NOLINT(bugprone-empty-catch): diagnostics must not fail a return
     }
-#endif
+}
+
+// Finalizes statements that were detached from the bookkeeping while the cache
+// lock was held. SQLite takes the connection mutex inside sqlite3_finalize, so
+// this always runs after the cache lock has been released.
+void finalize_all(std::vector<sqlite3_stmt *> const &statements) noexcept {
+    for (sqlite3_stmt *stmt : statements) {
+        sqlite3_finalize(stmt);
+    }
 }
 } // namespace
 
@@ -82,39 +83,45 @@ namespace sqlite {
 inline namespace v2 {
     namespace statement_cache_seam {
         namespace {
-            insertion_failure pending = insertion_failure::none;
+            // Atomic because every statement return on every thread consults the slot.
+            std::atomic<insertion_failure> pending{insertion_failure::none};
         } // namespace
 
         void fail_next_insertion(insertion_failure point) {
-            pending = point;
+            pending.store(point, std::memory_order_relaxed);
         }
 
         insertion_failure take_pending_insertion_failure() {
-            insertion_failure point = pending;
-            pending                 = insertion_failure::none;
-            return point;
+            // Fast path: only write to the shared slot when a failure is armed, so
+            // returns on unrelated connections do not contend for one cache line.
+            if (pending.load(std::memory_order_relaxed) == insertion_failure::none) {
+                return insertion_failure::none;
+            }
+            return pending.exchange(insertion_failure::none, std::memory_order_relaxed);
         }
     } // namespace statement_cache_seam
 
-    statement_cache::statement_cache(statement_cache_config cfg) : config_(std::move(cfg)) {}
+    statement_cache::statement_cache(statement_cache_config cfg) : config_(cfg) {}
 
     sqlite3_stmt *statement_cache::acquire(sqlite3 *db, std::string_view sql) {
-        if (!config_.enabled || config_.capacity == 0) {
-            return nullptr;
+        sqlite3_stmt *stmt = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!config_.enabled || config_.capacity == 0) {
+                return nullptr;
+            }
+            auto it = map_.find(sql);
+            if (it == map_.end()) {
+                return nullptr;
+            }
+            stmt = it->second->stmt;
+            lru_.erase(it->second);
+            map_.erase(it);
         }
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto it = map_.find(std::string(sql));
-        if (it == map_.end()) {
-            return nullptr;
-        }
-        auto node          = *(it->second);
-        sqlite3_stmt *stmt = node.stmt;
-        lru_.erase(it->second);
-        map_.erase(it);
-        sqlite3_reset(stmt);
-        sqlite3_clear_bindings(stmt);
-        sqlite3 *owner = sqlite3_db_handle(stmt);
-        if (owner != db) {
+        // Stored statements were reset and cleared when they were returned, so they
+        // can be handed out as they are. A cache belongs to exactly one connection;
+        // the owner check only guards against misuse of the cache object itself.
+        if (sqlite3_db_handle(stmt) != db) {
             sqlite3_finalize(stmt);
             return nullptr;
         }
@@ -127,86 +134,78 @@ inline namespace v2 {
         }
         statement_cache_seam::insertion_failure const injected =
             statement_cache_seam::take_pending_insertion_failure();
-        if (!config_.enabled || config_.capacity == 0) {
-            sqlite3_finalize(stmt);
-            return;
-        }
-        // Statements are returned from destructor paths (the destruction of a
-        // statement's final shared owner), so nothing here may escape: every
-        // failure path finalizes the statement instead of retaining it, and a
-        // reset error is reported through the error hook once the lock is
-        // released.
-        statement_cache_error_hook hook;
+
+        // The returning thread owns the checked-out statement exclusively, so it is
+        // rewound outside the cache lock: SQLite takes the connection mutex here, and
+        // the cache lock must never be held while it does (see the class comment).
+        //
+        // A statement parked at SQLITE_ROW keeps its implicit read transaction open
+        // and would block writers on other connections; resetting it releases those
+        // locks. When the last evaluation failed, sqlite3_reset reports that error
+        // again but still rewinds the statement, so it stays eligible for reuse.
+        int const reset_result = sqlite3_reset(stmt);
         std::string reset_error;
-        bool report_reset_error = false;
-        bool settled            = false; // the statement was finalized or stored
+        if (reset_result != SQLITE_OK) {
+            try {
+                reset_error = describe_reset_failure(stmt, reset_result, sql);
+            } catch (...) { // NOLINT(bugprone-empty-catch): report without details
+            }
+        }
+        sqlite3_clear_bindings(stmt);
+        bool const reusable = sqlite3_stmt_busy(stmt) == 0;
+
+        sqlite3_stmt *discard = stmt; // finalized below unless the cache retains it
+        sqlite3_stmt *evicted = nullptr;
+        statement_cache_error_hook hook;
         try {
             std::lock_guard<std::mutex> lock(mutex_);
-            std::string key(sql);
-            if (map_.find(key) != map_.end()) {
-                // Another owner already stored this SQL text.
-                sqlite3_finalize(stmt);
-                settled = true;
-            } else {
-                // A statement parked at SQLITE_ROW keeps its implicit read transaction
-                // open and would block writers on other connections until the next
-                // checkout or eviction. Rewind it and drop leftover bindings before
-                // retaining it.
-                int const reset_result = sqlite3_reset(stmt);
-                if (reset_result != SQLITE_OK) {
-                    // The statement's last evaluation failed; it must not be retained.
-                    reset_error        = describe_reset_failure(stmt, reset_result, sql);
-                    hook               = error_hook_; // copied under the lock
-                    report_reset_error = true;
-                    sqlite3_finalize(stmt);
-                    settled = true;
-                } else {
-                    sqlite3_clear_bindings(stmt);
-                    if (lru_.size() >= config_.capacity) {
-                        auto &back = lru_.back();
-                        sqlite3_finalize(back.stmt);
-                        map_.erase(back.sql);
-                        lru_.pop_back();
-                    }
-                    if (injected == statement_cache_seam::insertion_failure::before_bookkeeping) {
-                        // Test seam: behaves like a map allocation failure below.
-                        throw std::bad_alloc();
-                    }
-                    // Insert the map node first so a failed list insertion can be
-                    // rolled back: on any allocation failure the statement is
-                    // finalized here, never cached-but-unreachable or owned twice.
-                    auto [it, inserted] = map_.emplace(std::move(key), lru_.end());
-                    if (!inserted) {
-                        sqlite3_finalize(stmt);
-                        settled = true;
-                    } else {
-                        try {
-                            if (injected ==
-                                statement_cache_seam::insertion_failure::before_retain) {
-                                // Test seam: behaves like a list allocation failure.
-                                throw std::bad_alloc();
-                            }
-                            lru_.push_front(entry{it->first, stmt});
-                        } catch (...) {
-                            map_.erase(it);
-                            throw;
+            if (reset_result != SQLITE_OK && error_hook_) {
+                hook = error_hook_; // copied under the lock, invoked after it
+            }
+            bool const retain = reusable && config_.enabled && config_.capacity != 0 &&
+                                map_.find(sql) == map_.end(); // a duplicate is discarded
+            if (retain) {
+                if (lru_.size() >= config_.capacity) {
+                    auto &back = lru_.back();
+                    evicted    = back.stmt;
+                    map_.erase(back.sql);
+                    lru_.pop_back();
+                }
+                if (injected == statement_cache_seam::insertion_failure::before_bookkeeping) {
+                    // Test seam: behaves like a map allocation failure below.
+                    throw std::bad_alloc();
+                }
+                // Insert the map node first so a failed list insertion can be rolled
+                // back: on any allocation failure the statement is finalized, never
+                // cached-but-unreachable or owned twice.
+                auto [it, inserted] = map_.emplace(std::string(sql), lru_.end());
+                if (inserted) {
+                    try {
+                        if (injected == statement_cache_seam::insertion_failure::before_retain) {
+                            // Test seam: behaves like a list allocation failure.
+                            throw std::bad_alloc();
                         }
-                        it->second = lru_.begin();
-                        settled    = true;
+                        lru_.push_front(entry{it->first, stmt});
+                    } catch (...) {
+                        map_.erase(it);
+                        throw;
                     }
+                    it->second = lru_.begin();
+                    discard    = nullptr;
                 }
             }
-        } catch (...) {
-            // Cache bookkeeping ran out of memory; discard the statement instead
-            // of leaking it or propagating the failure out of a destructor.
-            report_reset_error = false;
-            if (!settled) {
-                sqlite3_finalize(stmt);
-            }
-            return;
+        } catch (...) { // NOLINT(bugprone-empty-catch): handled by finalizing below
+            // Cache bookkeeping ran out of memory; the statement is finalized below
+            // instead of leaking or propagating the failure out of a destructor.
         }
-        if (report_reset_error) {
-            report_reset_failure(hook, reset_error);
+        if (evicted != nullptr) {
+            sqlite3_finalize(evicted);
+        }
+        if (discard != nullptr) {
+            sqlite3_finalize(discard);
+        }
+        if (hook) {
+            report_reset_failure(hook, std::move(reset_error));
         }
     }
 
@@ -215,23 +214,38 @@ inline namespace v2 {
         error_hook_ = std::move(hook);
     }
 
-    void statement_cache::clear(sqlite3 *) {
+    statement_cache_config statement_cache::config() const {
         std::lock_guard<std::mutex> lock(mutex_);
-        for (auto &node : lru_) {
-            sqlite3_finalize(node.stmt);
+        return config_;
+    }
+
+    void statement_cache::clear(sqlite3 *) {
+        std::vector<sqlite3_stmt *> idle;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            idle.reserve(lru_.size());
+            for (auto &node : lru_) {
+                idle.push_back(node.stmt);
+            }
+            lru_.clear();
+            map_.clear();
         }
-        lru_.clear();
-        map_.clear();
+        finalize_all(idle);
     }
 
     void statement_cache::reset(statement_cache_config cfg) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        for (auto &node : lru_) {
-            sqlite3_finalize(node.stmt);
+        std::vector<sqlite3_stmt *> idle;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            idle.reserve(lru_.size());
+            for (auto &node : lru_) {
+                idle.push_back(node.stmt);
+            }
+            lru_.clear();
+            map_.clear();
+            config_ = cfg;
         }
-        lru_.clear();
-        map_.clear();
-        config_ = std::move(cfg);
+        finalize_all(idle);
     }
 } // namespace v2
 } // namespace sqlite

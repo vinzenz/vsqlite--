@@ -1,0 +1,12 @@
+# ThreadSanitizer suppressions for the VSQLite++ test suite.
+#
+# SQLite reads the WAL-index header in shared memory without taking a lock by
+# design: readers copy the header twice and compare the copies and their
+# checksums, while writers publish a new header with memory barriers (see the
+# comments on walIndexTryHdr() and walIndexWriteHdr() in sqlite3.c). TSan cannot
+# see that protocol and reports it as a data race whenever several connections
+# in one process share a WAL database. These reports are internal to SQLite and
+# not races in VSQLite++, so only these three WAL-index functions are listed.
+race:walIndexTryHdr
+race:walIndexWriteHdr
+race:walTryBeginRead

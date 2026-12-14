@@ -165,26 +165,32 @@ TEST(StatementCacheTest, BindingsDoNotSurviveReturnToCache) {
     EXPECT_FALSE(res->next_row()); // The previous binding of 1 must not be reused.
 }
 
-TEST(StatementCacheTest, StatementFailingDuringStepIsNotRetained) {
+// sqlite3_reset rewinds a statement even when it reports the error of the failed
+// evaluation, so the statement satisfies the cache invariants and is retained for
+// reuse instead of being re-prepared after every failure.
+TEST(StatementCacheTest, StatementFailingDuringStepIsRetainedAfterReset) {
     sqlite::connection conn(":memory:");
     conn.configure_statement_cache({.capacity = 4, .enabled = true});
     sqlite::execute(conn, "CREATE TABLE t(x UNIQUE)", true);
     sqlite::execute(conn, "INSERT INTO t VALUES (1)", true);
     ASSERT_EQ(count_open_statements(conn), 1);
+    sqlite3_stmt *failed = nullptr;
     try {
         sqlite::command cmd(conn, "INSERT INTO t VALUES (?)");
+        failed = sqlite::private_accessor::statement(cmd);
         cmd % 1;
         cmd.step_once();
         FAIL() << "expected the duplicate insert to fail";
     } catch (std::exception const &) {
     }
-    // The reset reported the failed evaluation, so the statement was finalized
-    // instead of being retained.
-    EXPECT_EQ(count_open_statements(conn), 1);
+    // The statement was rewound and retained.
+    EXPECT_EQ(count_open_statements(conn), 2);
     // Return after a failed step: nothing the connection still owns is busy.
     EXPECT_TRUE(all_statements_idle(conn));
-    // The same SQL can still be prepared and executed afterwards.
+    // The same SQL reuses the retained statement, which starts from a clean state:
+    // no previous binding survives and it executes normally.
     sqlite::command cmd(conn, "INSERT INTO t VALUES (?)");
+    EXPECT_EQ(sqlite::private_accessor::statement(cmd), failed);
     cmd % 2;
     EXPECT_NO_THROW(cmd.step_once());
     EXPECT_EQ(count_rows(conn, "t"), 2);
@@ -260,7 +266,7 @@ TEST(StatementCacheTest, MidCursorReturnUnderCachePressureReleasesReadLock) {
 
 // Returning a statement is noexcept, so a sqlite3_reset error describing the
 // statement's failed evaluation must not escape destruction. It is reported
-// through the connection's error hook instead, and the statement is finalized.
+// through the connection's error hook instead; the rewound statement is retained.
 TEST(StatementCacheTest, ResetFailureIsReportedThroughErrorHook) {
     sqlite::connection conn(":memory:");
     conn.configure_statement_cache({.capacity = 4, .enabled = true});
@@ -279,8 +285,24 @@ TEST(StatementCacheTest, ResetFailureIsReportedThroughErrorHook) {
     EXPECT_NE(reports[0].find("sqlite3_reset"), std::string::npos);
     EXPECT_NE(reports[0].find("UNIQUE"), std::string::npos);
     EXPECT_NE(reports[0].find("INSERT INTO t VALUES (?)"), std::string::npos);
-    // The statement was finalized instead of retained.
-    EXPECT_EQ(count_open_statements(conn), 1);
+    // The rewound statement was retained.
+    EXPECT_EQ(count_open_statements(conn), 2);
+    EXPECT_TRUE(all_statements_idle(conn));
+}
+
+// Without an installed hook a reset error is not reported anywhere: the failing
+// evaluation already raised it to the caller.
+TEST(StatementCacheTest, ResetFailureWithoutHookIsSilent) {
+    sqlite::connection conn(":memory:");
+    sqlite::execute(conn, "CREATE TABLE t(x UNIQUE)", true);
+    sqlite::execute(conn, "INSERT INTO t VALUES (1)", true);
+    testing::internal::CaptureStderr();
+    {
+        sqlite::command cmd(conn, "INSERT INTO t VALUES (?)");
+        cmd % 1;
+        EXPECT_THROW(cmd.step_once(), sqlite::database_exception);
+    }
+    EXPECT_EQ(testing::internal::GetCapturedStderr(), "");
     EXPECT_TRUE(all_statements_idle(conn));
 }
 
@@ -297,7 +319,7 @@ TEST(StatementCacheTest, ThrowingErrorHookDoesNotEscapeStatementDestruction) {
         cmd % 1;
         EXPECT_THROW(cmd.step_once(), sqlite::database_exception);
     } // Would terminate the process if the hook's exception escaped.
-    EXPECT_EQ(count_open_statements(conn), 1);
+    EXPECT_EQ(count_open_statements(conn), 2);
     EXPECT_TRUE(all_statements_idle(conn));
 }
 

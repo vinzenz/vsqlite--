@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string_view>
 #include <system_error>
@@ -48,7 +49,6 @@
 #include <sqlite/snapshot.hpp>
 #include <sqlite/prepared_statement.hpp>
 #include <sqlite3.h>
-#include <iostream>
 
 namespace {
 // Classification of a database name handed to connection::open() or attach().
@@ -586,6 +586,18 @@ inline namespace v2 {
         if (!state_->handle)
             throw database_exception("Database is not open.");
         return static_cast<std::int64_t>(sqlite3_last_insert_rowid(state_->handle));
+    }
+
+    void connection::set_busy_timeout(std::chrono::milliseconds timeout) {
+        access_check();
+        auto const count = timeout.count();
+        int const ms  = count <= 0                                 ? 0
+                        : count >= std::numeric_limits<int>::max() ? std::numeric_limits<int>::max()
+                                                                   : static_cast<int>(count);
+        int const err = sqlite3_busy_timeout(state_->handle, ms);
+        if (err != SQLITE_OK) {
+            throw database_exception_code(sqlite3_errmsg(state_->handle), err);
+        }
     }
 
     prepared_statement connection::prepare(std::string_view sql) {

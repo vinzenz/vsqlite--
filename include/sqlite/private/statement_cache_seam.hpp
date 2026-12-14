@@ -41,8 +41,10 @@ inline namespace v2 {
      *
      * Unit tests use it to reach the cache insertion failure paths of
      * statement_cache::release(), which normal execution cannot trigger without
-     * an actual out-of-memory condition. The seam is a single process-wide slot
-     * and is not synchronized: it is meant for single-threaded tests only.
+     * an actual out-of-memory condition. The seam is a single process-wide atomic
+     * slot: every statement return on every thread consults it, so it must be
+     * free of data races, but arming it is only meaningful in single-threaded
+     * tests (the next return on any connection consumes the armed failure).
      */
     namespace statement_cache_seam {
         /// The insertion step of statement_cache::release() that fails as if its
