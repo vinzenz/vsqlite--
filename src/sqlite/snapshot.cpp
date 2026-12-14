@@ -81,6 +81,8 @@ sqlite::wal_mode parse_journal_mode(std::string_view value) {
         return sqlite::wal_mode::wal;
     if (normalized == "wal2")
         return sqlite::wal_mode::wal2;
+    if (normalized == "off")
+        return sqlite::wal_mode::off;
     throw sqlite::database_exception("Unknown journal mode reported by SQLite: " +
                                      std::string(value));
 }
@@ -216,6 +218,8 @@ inline namespace v2 {
             return "WAL";
         case wal_mode::wal2:
             return "WAL2";
+        case wal_mode::off:
+            return "OFF";
         default:
             break;
         }

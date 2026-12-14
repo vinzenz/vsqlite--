@@ -148,3 +148,39 @@ TEST(TransactionTest, GuardsAreNotCopyableOrMovable) {
                       !std::is_move_assignable_v<sqlite::savepoint>,
                   "savepoint scope ownership cannot be transferred");
 }
+
+TEST(TransactionTest, SavepointNamesAreQuotedIdentifiers) {
+    // Savepoint names used to be spliced into the SQL unquoted, so names with
+    // spaces, quotes, or SQL keywords produced syntax errors.
+    sqlite::connection conn(":memory:");
+    sqlite::execute(conn, "CREATE TABLE items(id INTEGER PRIMARY KEY, value TEXT);", true);
+    for (std::string const name : {"my savepoint", "select", "it\"s", "semi;colon"}) {
+        SCOPED_TRACE(name);
+        sqlite::savepoint sp(conn, name);
+        EXPECT_EQ(sp.getName(), name);
+        insert_value(conn, "rolled back");
+        sp.rollback();
+        EXPECT_TRUE(sp.isActive());
+        insert_value(conn, "kept");
+        sp.release();
+        EXPECT_FALSE(sp.isActive());
+    }
+    EXPECT_EQ(count_rows(conn, "items"), 4);
+    // The quoted name must not reach other savepoints: "select" stays distinct
+    // from an unrelated savepoint named "SELECT2".
+    sqlite::transaction txn(conn, sqlite::transaction_type::immediate);
+    sqlite::savepoint outer(conn, "select");
+    {
+        sqlite::savepoint inner(conn, "SELECT2");
+        insert_value(conn, "inner");
+        inner.rollback();
+    }
+    outer.release();
+    txn.commit();
+    EXPECT_EQ(count_rows(conn, "items"), 4);
+}
+
+TEST(TransactionTest, EmptySavepointNameIsRejected) {
+    sqlite::connection conn(":memory:");
+    EXPECT_THROW(sqlite::savepoint(conn, ""), sqlite::database_exception);
+}

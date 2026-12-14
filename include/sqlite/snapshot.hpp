@@ -60,13 +60,15 @@ namespace sqlite {
 inline namespace v2 {
     struct connection;
 
+    /** \brief SQLite journal modes, as reported and accepted by `PRAGMA journal_mode`. */
     enum class wal_mode {
-        rollback, ///< DELETE/legacy rollback journal
-        truncate,
-        persist,
-        memory,
-        wal,
-        wal2
+        rollback, ///< DELETE: rollback journal, deleted at the end of each transaction
+        truncate, ///< TRUNCATE: rollback journal, truncated instead of deleted
+        persist,  ///< PERSIST: rollback journal, header zeroed instead of deleted
+        memory,   ///< MEMORY: rollback journal kept in memory
+        wal,      ///< WAL: write-ahead log
+        wal2,     ///< WAL2: two-file write-ahead log (only in SQLite builds that offer it)
+        off       ///< OFF: no journal; ROLLBACK and crash recovery are not available
     };
 
     /** \brief RAII wrapper around sqlite3_snapshot. */
@@ -105,16 +107,28 @@ inline namespace v2 {
         sqlite3_snapshot *handle_ = nullptr;
     };
 
-    /** \brief Force a specific WAL journal mode. */
+    /** \brief Requests journal mode \p mode and returns the mode SQLite reports afterwards.
+     *
+     * SQLite may keep a different mode than requested (an in-memory database, for
+     * example, always reports wal_mode::memory), so check the returned value.
+     * \throws database_exception if SQLite returns no mode, reports one this library does
+     * not know, or rejects a wal_mode::wal2 request.
+     */
     wal_mode set_wal_mode(connection &con, wal_mode mode);
 
-    /** \brief Enable WAL, optionally preferring WAL2 with transparent fallback. */
+    /** \brief Enables WAL, optionally preferring WAL2 with transparent fallback to WAL.
+     * \return The journal mode SQLite reports afterwards (see set_wal_mode).
+     */
     wal_mode enable_wal(connection &con, bool prefer_wal2 = false);
 
-    /** \brief Query the current journal mode for a connection. */
+    /** \brief Queries the current journal mode of the connection's main database.
+     * \throws database_exception if SQLite reports a mode this library does not know.
+     */
     wal_mode get_wal_mode(connection &con);
 
-    /** \brief Convert wal_mode to the corresponding PRAGMA token. */
+    /** \brief Converts \p mode to its `PRAGMA journal_mode` token, such as "WAL".
+     * \throws database_exception for a value outside the enumeration.
+     */
     std::string_view to_string(wal_mode mode);
 
     /** \brief Check if the linked SQLite library exposes snapshot helpers. */

@@ -36,20 +36,10 @@
 #include <sqlite/execute.hpp>
 #include <sqlite/view.hpp>
 
+#include "sql_identifier.hpp"
+
 namespace {
-std::string quote_identifier(std::string_view identifier) {
-    std::string quoted;
-    quoted.reserve(identifier.size() + 2);
-    quoted.push_back('"');
-    for (char c : identifier) {
-        if (c == '"') {
-            quoted.push_back('"');
-        }
-        quoted.push_back(c);
-    }
-    quoted.push_back('"');
-    return quoted;
-}
+using sqlite::detail::quote_identifier;
 
 std::string schema_prefix(std::string const &database) {
     if (database.empty()) {

@@ -254,6 +254,49 @@ TEST(CommandQueryTest, QueryEachSupportsMixedBinding) {
     EXPECT_EQ(messages[0], "slow");
 }
 
+TEST(CommandQueryTest, QueryEachWithArgumentsCanRunRepeatedly) {
+    // Regression: a second each(args...) on the same query used to fail with
+    // SQLITE_MISUSE because the finished statement was never rewound and the
+    // positional index kept counting from the previous call.
+    sqlite::connection conn(":memory:");
+    sqlite::execute(conn, "CREATE TABLE nums(x INTEGER);", true);
+    sqlite::execute(conn, "INSERT INTO nums VALUES (1), (2), (3), (4);", true);
+    sqlite::query q(conn, "SELECT x FROM nums WHERE x >= ? ORDER BY x;");
+
+    auto collect = [](sqlite::query::result_range rows, std::size_t limit = 100) {
+        std::vector<int> out;
+        for (auto &row : rows) {
+            out.push_back(row.get<int>(0));
+            if (out.size() == limit) {
+                break;
+            }
+        }
+        return out;
+    };
+    EXPECT_EQ(collect(q.each(3)), (std::vector<int>{3, 4}));
+    EXPECT_EQ(collect(q.each(2)), (std::vector<int>{2, 3, 4}));
+    // An iteration that stops early must not leak into the next call.
+    EXPECT_EQ(collect(q.each(1), 1), (std::vector<int>{1}));
+    EXPECT_EQ(collect(q.each(4)), (std::vector<int>{4}));
+}
+
+TEST(CommandQueryTest, VariadicCallRecoversAfterBindingFailure) {
+    sqlite::connection conn(":memory:");
+    sqlite::execute(conn, "CREATE TABLE pairs(a INTEGER, b INTEGER);", true);
+    sqlite::command insert(conn, "INSERT INTO pairs(a, b) VALUES (?, ?);");
+    // Too many arguments: binding the third one fails.
+    EXPECT_THROW(insert(1, 2, 3), sqlite::database_exception);
+    // The failed call must not shift the positional index of the next one.
+    EXPECT_NO_THROW(insert(4, 5));
+    EXPECT_NO_THROW(insert(6, 7));
+    sqlite::query q(conn, "SELECT a, b FROM pairs ORDER BY a;");
+    std::vector<std::pair<int, int>> rows;
+    for (auto &row : q.each()) {
+        rows.emplace_back(row.get<int>(0), row.get<int>(1));
+    }
+    EXPECT_EQ(rows, (std::vector<std::pair<int, int>>{{4, 5}, {6, 7}}));
+}
+
 TEST(CommandQueryTest, ResultCanOutliveQueryObject) {
     sqlite::connection conn(":memory:");
     sqlite::execute(conn, "CREATE TABLE retained(id INTEGER, note TEXT);", true);

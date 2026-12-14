@@ -35,10 +35,16 @@
 #include <sqlite/savepoint.hpp>
 #include <sqlite/snapshot.hpp>
 
+#include "sql_identifier.hpp"
+
 namespace sqlite {
 inline namespace v2 {
-    savepoint::savepoint(connection &con, std::string const &name) : m_con(con), m_name(name) {
-        exec("SAVEPOINT " + m_name);
+    savepoint::savepoint(connection &con, std::string const &name) :
+        m_con(con), m_name(name), m_isActive(false) {
+        if (m_name.empty()) {
+            throw database_exception("Savepoint name must not be empty.");
+        }
+        exec("SAVEPOINT " + detail::quote_identifier(m_name));
         m_isActive = true;
     }
 
@@ -61,12 +67,12 @@ inline namespace v2 {
         // reporting that failure.
         if (!m_isActive)
             return;
-        exec("RELEASE SAVEPOINT " + m_name);
+        exec("RELEASE SAVEPOINT " + detail::quote_identifier(m_name));
         m_isActive = false;
     }
 
     void savepoint::rollback() {
-        exec("ROLLBACK TRANSACTION TO SAVEPOINT " + m_name);
+        exec("ROLLBACK TRANSACTION TO SAVEPOINT " + detail::quote_identifier(m_name));
     }
 
     snapshot savepoint::take_snapshot(std::string_view schema) {

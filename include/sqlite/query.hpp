@@ -317,17 +317,27 @@ inline namespace v2 {
          */
         result_type get_result();
 
-        /** \brief Returns a range view for range-based for loops. */
+        /** \brief Returns a range view for range-based for loops.
+         *
+         * Rows are read from the statement's current position: after a complete iteration the
+         * statement runs again from the start, while an iteration that stopped early resumes
+         * where it left off. Call reset_statement() (keeps bindings) or clear() first to
+         * restart explicitly.
+         */
         result_range each();
 
-        /** \brief Binds any supplied parameters and returns a range view.
+        /** \brief Rewinds the query, binds the supplied parameters, and returns a range view.
          *
-         * Mirrors the variadic <code>command::operator()</code>: arguments are bound via the
-         * streaming operator and the query remains otherwise untouched, so callers can mix manual
-         * <code>%</code> binding with this overload.
+         * Mirrors the variadic <code>command::operator()</code>: the statement is rewound first
+         * (keeping existing bindings), the arguments are bound positionally via the streaming
+         * operator after any placeholders pre-bound with <code>%</code>, and the positional index
+         * then restarts at the first placeholder. The same query object can therefore be
+         * iterated repeatedly with new arguments.
          */
         template <typename... Args, typename = std::enable_if_t<(sizeof...(Args) > 0)>>
         result_range each(Args &&...args) {
+            reset_statement();
+            positional_call_guard guard{*this};
             ((void)(*this % std::forward<Args>(args)), ...);
             return each();
         }

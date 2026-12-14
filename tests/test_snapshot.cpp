@@ -129,3 +129,14 @@ TEST(SnapshotTest, SavepointSnapshotControlsScope) {
     EXPECT_EQ(snap_res->get<int>(0), 1);
     EXPECT_FALSE(snap_res->next_row());
 }
+
+TEST(SnapshotTest, JournalModeOffIsRecognised) {
+    // get_wal_mode used to throw "Unknown journal mode" for journal_mode=OFF.
+    TempFile db("journal_off");
+    sqlite::connection conn(db.string());
+    EXPECT_EQ(sqlite::set_wal_mode(conn, sqlite::wal_mode::off), sqlite::wal_mode::off);
+    EXPECT_EQ(sqlite::get_wal_mode(conn), sqlite::wal_mode::off);
+    EXPECT_EQ(sqlite::to_string(sqlite::wal_mode::off), "OFF");
+    EXPECT_EQ(sqlite::set_wal_mode(conn, sqlite::wal_mode::rollback), sqlite::wal_mode::rollback);
+    EXPECT_EQ(sqlite::get_wal_mode(conn), sqlite::wal_mode::rollback);
+}

@@ -51,10 +51,14 @@ inline namespace v2 {
      */
     struct savepoint {
     public:
-        /** \brief constructor
+        /** \brief Opens the savepoint \p name by executing \c SAVEPOINT.
          * \param con a reference to the connection object where the
          * transaction should be started/ended/committed or rolled back
-         * \param name alias for the savepoint
+         * \param name alias for the savepoint. It is passed to SQLite as a quoted
+         * identifier, so any non-empty name works, including names with spaces,
+         * quotes, or SQL keywords.
+         * \throws database_exception if \p name is empty or SQLite rejects the
+         * statement.
          */
         savepoint(connection &con, std::string const &name);
         savepoint(savepoint const &)            = delete;
@@ -79,17 +83,19 @@ inline namespace v2 {
          */
         void release();
 
-        /** \brief Roll the database status back to the position of the current
-         * saveopint.
+        /** \brief Rolls the database back to the state it had when this
+         * savepoint was opened.
+         *
+         * Like \c ROLLBACK \c TO in SQLite, the savepoint stays open (and
+         * active) afterwards, so it can be rolled back again or released.
          */
         void rollback();
 
-        /** \brief Allow to check if savepoint handled by this object is
-         * currently active.
-         * \note This dues not make any checks inside SQlite's internal data
-         * so if a previously-made savepoint is alredy released or rollbacked
-         * (committing or rollbacking also this one) this method will continue
-         * to say that the savepoint is active.
+        /** \brief Reports whether the savepoint handled by this object is
+         * still active.
+         * \note This does not inspect SQLite's internal state: if an enclosing
+         * savepoint or transaction was released, committed, or rolled back (which
+         * also ends this savepoint), this method still reports it as active.
          * \return \c true if savepoint is still active, \c false otherwise
          */
         bool isActive() const {
@@ -99,17 +105,25 @@ inline namespace v2 {
         /** \brief Returns a string containing the current savepoint name
          * \return The alias of savepoint handled by this object
          */
-        std::string getName() const {
+        std::string const &getName() const noexcept {
             return m_name;
         }
 
+        /** \brief Captures a snapshot of \p schema inside this savepoint.
+         * \throws database_exception if the savepoint is no longer active or
+         * SQLite cannot provide a snapshot (see sqlite::snapshot::take).
+         */
         snapshot take_snapshot(std::string_view schema = "main");
+        /** \brief Opens \p snap for \p schema inside this savepoint.
+         * \throws database_exception if the savepoint is no longer active or
+         * SQLite cannot open the snapshot (see sqlite::snapshot::open).
+         */
         void open_snapshot(snapshot const &snap, std::string_view schema = "main");
 
     private:
         void exec(std::string const &);
 
-        connection &m_con;  ///< SQlite connection handler
+        connection &m_con;  ///< SQLite connection handler
         std::string m_name; ///< The alias for the savepoint
         bool m_isActive;    ///< if \c true the savepoint with alias \c m_name is still active (not
                             ///< currently released)

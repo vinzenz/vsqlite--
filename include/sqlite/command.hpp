@@ -102,9 +102,15 @@ inline namespace v2 {
          */
         virtual ~command();
 
-        /** \brief clear is used if you'd like to reuse a command object
+        /** \brief Rewinds the statement and removes all bindings so the command can be
+         * reused with new values; the next positional binding goes to the first placeholder.
+         * \throws database_exception_code if SQLite reports an error. The error of the last
+         * failed evaluation is reported here too, although the statement is rewound anyway.
          */
         void clear();
+        /** \brief Rewinds the statement so it can run again, keeping the current bindings.
+         * \throws database_exception_code if SQLite reports an error (see clear()).
+         */
         void reset_statement();
 
         /** \brief step_once executes the sql command a single time.
@@ -128,12 +134,12 @@ inline namespace v2 {
         template <typename... Args> bool operator()(Args &&...args) {
             if constexpr (sizeof...(Args) == 0) {
                 return operator()();
+            } else {
+                reset_statement();
+                positional_call_guard guard{*this};
+                ((void)(*this % std::forward<Args>(args)), ...);
+                return step();
             }
-            reset_statement();
-            ((void)(*this % std::forward<Args>(args)), ...);
-            auto result  = step();
-            last_arg_idx = 0;
-            return result;
         }
 
         /** \brief binds NULL to the given 1 based index
@@ -265,6 +271,15 @@ inline namespace v2 {
         }
 
     protected:
+        /// Restarts positional binding at the first placeholder when it goes out of scope,
+        /// also when binding or stepping throws, so a failed call cannot shift the next one.
+        struct positional_call_guard {
+            command &self;
+            ~positional_call_guard() {
+                self.last_arg_idx = 0;
+            }
+        };
+
         void access_check() const;
         bool step();
         struct sqlite3 *get_handle();
