@@ -3,6 +3,10 @@
 #include <sqlite/database_exception.hpp>
 #include <sqlite/private/private_accessor.hpp>
 
+#include <sqlite3.h>
+
+#include <algorithm>
+
 namespace sqlite {
 inline namespace v2 {
 
@@ -19,7 +23,32 @@ inline namespace v2 {
             idle.push_back(std::move(conn));
             cv.notify_one();
         }
+
+        // Gives up the slot of a connection that was dropped instead of returned, so
+        // a waiting caller can create a replacement.
+        void forget_one() {
+            std::lock_guard<std::mutex> lock(mutex);
+            --created;
+            cv.notify_one();
+        }
     };
+
+    namespace {
+        // Brings a returned connection back to a clean state: a transaction the
+        // borrower left open is rolled back, so it can never leak into (and be
+        // committed by) the next borrower. Returns false when the connection cannot
+        // be made clean and must be dropped instead of reused.
+        bool reset_for_reuse(connection &conn) noexcept {
+            sqlite3 *db = private_accessor::get_handle(conn);
+            if (db == nullptr) {
+                return false;
+            }
+            if (sqlite3_get_autocommit(db) == 0) {
+                sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+            }
+            return sqlite3_get_autocommit(db) != 0;
+        }
+    } // namespace
 
     // The lease's shared state doubles as the keep-alive token the leased
     // connection retains: statement handles created while the lease is alive
@@ -31,10 +60,20 @@ inline namespace v2 {
         std::shared_ptr<connection> resource;
 
         ~shared_state() {
-            if (resource) {
-                if (auto state = pool.lock()) {
-                    state->release(std::move(resource));
-                }
+            if (!resource) {
+                return;
+            }
+            auto state = pool.lock();
+            if (!state) {
+                return; // The pool is gone; the connection simply closes.
+            }
+            // No lease, alias, statement, or result refers to the connection any more,
+            // so it can be cleaned up without holding the pool mutex.
+            if (reset_for_reuse(*resource)) {
+                state->release(std::move(resource));
+            } else {
+                resource.reset();
+                state->forget_one();
             }
         }
     };
@@ -70,10 +109,17 @@ inline namespace v2 {
     }
 
     connection &connection_pool::lease::operator*() const {
-        return *connection_;
+        return *get();
     }
 
     connection *connection_pool::lease::operator->() const {
+        return get();
+    }
+
+    connection *connection_pool::lease::get() const {
+        if (!connection_) {
+            throw database_exception("connection_pool::lease does not hold a connection");
+        }
         return connection_.get();
     }
 
@@ -104,6 +150,20 @@ inline namespace v2 {
     }
 
     connection_pool::lease connection_pool::acquire() {
+        return acquire_until(std::nullopt);
+    }
+
+    connection_pool::lease connection_pool::try_acquire() {
+        return acquire_until(std::chrono::steady_clock::now());
+    }
+
+    connection_pool::lease connection_pool::try_acquire_for(std::chrono::milliseconds timeout) {
+        return acquire_until(std::chrono::steady_clock::now() +
+                             std::max(timeout, std::chrono::milliseconds::zero()));
+    }
+
+    connection_pool::lease
+    connection_pool::acquire_until(std::optional<std::chrono::steady_clock::time_point> deadline) {
         std::shared_ptr<connection> conn;
         bool needs_creation = false;
         auto state          = state_;
@@ -121,17 +181,23 @@ inline namespace v2 {
                     needs_creation = true;
                     break;
                 }
-                state->cv.wait(lock);
+                if (!deadline) {
+                    state->cv.wait(lock);
+                } else if (state->cv.wait_until(lock, *deadline) == std::cv_status::timeout &&
+                           state->idle.empty() && state->created >= state->capacity) {
+                    return lease();
+                }
             }
         }
 
         if (needs_creation) {
             try {
                 conn = state->factory();
+                if (!conn) {
+                    throw database_exception("connection_pool factory returned no connection");
+                }
             } catch (...) {
-                std::lock_guard<std::mutex> guard(state->mutex);
-                --state->created;
-                state->cv.notify_one();
+                state->forget_one();
                 throw;
             }
         }

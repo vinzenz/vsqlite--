@@ -33,10 +33,12 @@
 #define GUARD_SQLITE_CONNECTION_POOL_HPP_INCLUDED
 
 #include <condition_variable>
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include <sqlite/connection.hpp>
@@ -49,6 +51,11 @@
  * destroyed, allowing applications to share a small set of connections across many callers.
  * Statements and results created from a leased connection retain the lease internally, so the
  * connection returns to the pool only after the lease and every dependent operation finished.
+ *
+ * A connection is used by one thread at a time: the pool never hands a connection to a second
+ * caller while a lease, an alias from lease::shared(), or a dependent statement or result still
+ * refers to it. Before a returned connection becomes available again, a transaction the borrower
+ * left open is rolled back; a connection that cannot be rolled back is closed and replaced.
  */
 namespace sqlite {
 inline namespace v2 {
@@ -61,10 +68,13 @@ inline namespace v2 {
         using connection_factory = std::function<std::shared_ptr<connection>()>;
 
         /// Scoped handle returned by @ref connection_pool::acquire that returns the connection on
-        /// destruction.
+        /// destruction. A default-constructed or moved-from lease is empty.
         class lease {
         public:
             lease() = default;
+            /// Wraps @p conn so that it returns to @p pool once the lease and every dependent is
+            /// gone. Normally created by connection_pool::acquire(); an empty lease results if
+            /// either argument is null.
             lease(connection_pool *pool, std::shared_ptr<connection> conn);
             lease(lease &&other) noexcept;
             lease &operator=(lease &&other) noexcept;
@@ -72,9 +82,23 @@ inline namespace v2 {
             lease &operator=(lease const &) = delete;
             ~lease();
 
+            /// Returns the leased connection. \throws database_exception if the lease is empty.
             connection &operator*() const;
+            /// Returns the leased connection. \throws database_exception if the lease is empty.
             connection *operator->() const;
+            /// Returns the leased connection. \throws database_exception if the lease is empty.
+            connection *get() const;
+            /// Returns a shared alias that keeps the connection leased until the alias and the
+            /// lease are both gone; empty for an empty lease.
             std::shared_ptr<connection> shared() const;
+
+            /// \c true if the lease holds a connection.
+            bool valid() const noexcept {
+                return connection_ != nullptr;
+            }
+            explicit operator bool() const noexcept {
+                return valid();
+            }
 
         private:
             struct shared_state;
@@ -86,6 +110,9 @@ inline namespace v2 {
         /**
          * @brief Constructs a pool with a maximum @p capacity and a @p factory used to create new
          * connections.
+         *
+         * Connections are created lazily, on demand, by the thread that acquires them.
+         * \throws database_exception if @p capacity is zero or @p factory is empty.
          */
         connection_pool(std::size_t capacity, connection_factory factory);
 
@@ -99,8 +126,25 @@ inline namespace v2 {
 
         /**
          * @brief Blocks until a connection is available and returns a scoped lease.
+         *
+         * An idle connection is reused when there is one; otherwise a new connection is created
+         * with the factory while fewer than capacity() exist, and the call waits otherwise.
+         * \throws database_exception if the factory returns no connection; any exception the
+         * factory throws is propagated. Either way the slot stays available for a later attempt.
          */
         lease acquire();
+
+        /**
+         * @brief Like acquire(), but returns an empty lease instead of waiting when every
+         * connection is in use.
+         */
+        lease try_acquire();
+
+        /**
+         * @brief Like acquire(), but waits at most @p timeout for a connection and returns an
+         * empty lease if none became available in time.
+         */
+        lease try_acquire_for(std::chrono::milliseconds timeout);
 
         /// Maximum number of concurrent connections the pool will create.
         std::size_t capacity() const;
@@ -114,6 +158,7 @@ inline namespace v2 {
     private:
         friend class lease;
         void release(std::shared_ptr<connection> conn);
+        lease acquire_until(std::optional<std::chrono::steady_clock::time_point> deadline);
 
         std::shared_ptr<pool_state> state_;
     };
