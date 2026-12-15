@@ -1,6 +1,6 @@
 {
   "name": "vsqlitepp",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "VSQLite++ - a portable SQLite3 wrapper for C++",
   "homepage": "https://github.com/vinzenz/vsqlite--",
   "license": "BSD-3-Clause",
