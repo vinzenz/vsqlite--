@@ -115,7 +115,7 @@ Release tags matching `v*` build and attach native Linux packages to the GitHub 
 - RPM packages via CPack's RPM generator inside a Fedora 43 container (`x86_64`).
 - Arch Linux pacman packages from `packaging/arch/PKGBUILD` in an `archlinux:base-devel` container (`x86_64`).
 
-The RPM is no longer produced on Ubuntu: building it with Fedora's own `rpmbuild` yields target-native install paths (`/usr/lib64`) and dependency names. Its release is dist-tagged (for example `vsqlitepp-0.5.0-1.fc43.x86_64.rpm`) and declares `sqlite-libs` as the runtime dependency, the Fedora package that owns `libsqlite3.so.0`. The automatically generated soname requirements cover the technical dependency; the explicit name documents the intended runtime package.
+The RPM is no longer produced on Ubuntu: building it with Fedora's own `rpmbuild` yields target-native install paths (`/usr/lib64`) and dependency names. Its release is dist-tagged (for example `vsqlitepp-0.5.1-1.fc43.x86_64.rpm`) and declares `sqlite-libs` as the runtime dependency, the Fedora package that owns `libsqlite3.so.0`. The automatically generated soname requirements cover the technical dependency; the explicit name documents the intended runtime package.
 
 All packages install under `/usr` and combine runtime and development files in a single package: the `libvsqlitepp` shared library, the public headers, the `vsqlite::vsqlitepp` CMake package config, and documentation. There is no separate runtime/dev split.
 

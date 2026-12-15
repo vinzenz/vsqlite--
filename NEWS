@@ -1,4 +1,4 @@
-# vsqlite++ (unreleased)
+# vsqlite++ 0.5.1
 
 - Fixed the vcpkg overlay port in a release installing the previous release: the port in the
   0.5.0 tag and source archive declared and downloaded 0.4.2. The port now builds the source
