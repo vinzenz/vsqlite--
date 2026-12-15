@@ -12,8 +12,9 @@
  * `sqlite::connection` instances, allowing applications to checkpoint or snapshot data
  * without dropping down to the raw `sqlite3_backup` C primitives.
  *
- * A backup keeps the native handles of both connections alive until it is finished or
- * destroyed, so it stays safe to use even if a connection facade is destroyed first.
+ * A backup keeps the native handles of both connections alive until it is destroyed, so it
+ * stays safe to use even if a connection facade is destroyed first. Connections leased from
+ * `sqlite::connection_pool` stay leased until the backup is finished or destroyed.
  */
 
 struct sqlite3_backup;
@@ -66,6 +67,8 @@ inline namespace v2 {
         sqlite3_backup *m_pBackup;
         std::shared_ptr<connection_state> m_to;   ///< keeps the destination handle alive
         std::shared_ptr<connection_state> m_from; ///< keeps the source handle alive
+        std::shared_ptr<void> m_to_lease;         ///< keeps a pooled destination leased
+        std::shared_ptr<void> m_from_lease;       ///< keeps a pooled source leased
     };
 } // namespace v2
 } // namespace sqlite

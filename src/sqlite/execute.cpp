@@ -35,7 +35,6 @@
 
 #include <sqlite3.h>
 
-#include <limits>
 #include <memory>
 #include <string>
 
@@ -56,23 +55,24 @@ inline namespace v2 {
         if (sql.find('\0') != std::string_view::npos) {
             throw database_exception("SQL script contains a NUL character.");
         }
-        if (sql.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-            throw database_exception_code("SQL script exceeds the 2 GiB limit of SQLite",
-                                          SQLITE_TOOBIG);
-        }
         sqlite3 *db = private_accessor::get_handle(con);
+        // Prepare from one NUL-terminated copy with a length of -1. With an explicit
+        // length SQLite copies, and checks against SQLITE_LIMIT_SQL_LENGTH, the entire
+        // remaining text for every statement, which is quadratic in the script size and
+        // rejects long scripts made of short statements.
+        std::string const script(sql);
         struct finalizer {
             void operator()(sqlite3_stmt *stmt) const noexcept {
                 sqlite3_finalize(stmt);
             }
         };
 
-        char const *cursor = sql.data();
-        char const *end    = sql.data() + sql.size();
+        char const *cursor = script.c_str();
+        char const *end    = cursor + script.size();
         while (cursor < end) {
             sqlite3_stmt *raw = nullptr;
             char const *tail  = nullptr;
-            int err = sqlite3_prepare_v2(db, cursor, static_cast<int>(end - cursor), &raw, &tail);
+            int err           = sqlite3_prepare_v2(db, cursor, -1, &raw, &tail);
             std::unique_ptr<sqlite3_stmt, finalizer> stmt(raw);
             if (err != SQLITE_OK) {
                 // After a failed prepare the end of the statement is unknown, so the

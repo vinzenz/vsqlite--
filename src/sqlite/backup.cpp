@@ -9,7 +9,9 @@ namespace sqlite {
 inline namespace v2 {
     backup::backup(connection &conn_to, connection &conn_from) :
         m_pBackup(NULL), m_to(private_accessor::state(conn_to)),
-        m_from(private_accessor::state(conn_from)) {
+        m_from(private_accessor::state(conn_from)),
+        m_to_lease(private_accessor::keep_alive(conn_to)),
+        m_from_lease(private_accessor::keep_alive(conn_from)) {
         private_accessor::acccess_check(conn_to);
         private_accessor::acccess_check(conn_from);
 
@@ -55,6 +57,9 @@ inline namespace v2 {
         }
 
         int err = sqlite3_backup_finish(pBackup);
+        // The backup no longer uses either connection, so pooled ones may return now.
+        m_to_lease.reset();
+        m_from_lease.reset();
         if (err != SQLITE_OK) {
             throw database_exception_code(sqlite3_errmsg(get_to_handle()), err);
         }

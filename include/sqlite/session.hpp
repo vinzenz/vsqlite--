@@ -75,8 +75,9 @@ inline namespace v2 {
      * accumulated changes via `changeset()` / `patchset()`.
      *
      * A session keeps the native handle of its connection alive until the session is destroyed,
-     * so destroying the connection facade first is safe. Like its connection, a session must
-     * not be used from two threads at once.
+     * so destroying the connection facade first is safe. A session on a connection leased from
+     * `sqlite::connection_pool` also keeps that connection leased until it is destroyed. Like its
+     * connection, a session must not be used from two threads at once.
      */
     struct session {
         /// Starts recording changes to @p schema of @p con.
@@ -111,6 +112,7 @@ inline namespace v2 {
         std::vector<unsigned char> collect(bool patchset);
         void destroy() noexcept;
         std::shared_ptr<connection_state> state_; ///< keeps the native handle alive
+        std::shared_ptr<void> lease_token_;       ///< keeps a pooled connection leased
         void *handle_;
     };
 

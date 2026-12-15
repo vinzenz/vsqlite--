@@ -544,3 +544,10 @@ TEST(StatementCacheTest, CacheDisabledRunMatchesCacheEnabledRun) {
     EXPECT_EQ(disabled.range_rows, enabled.range_rows);
     EXPECT_EQ(disabled.repeated_counts, enabled.repeated_counts);
 }
+
+// clear() runs from the connection state's destructor; it must not be able to
+// throw (it used to allocate a temporary vector under the lock).
+static_assert(noexcept(std::declval<sqlite::statement_cache &>().clear(nullptr)),
+              "statement_cache::clear must not throw");
+static_assert(noexcept(std::declval<sqlite::statement_cache &>().reset({})),
+              "statement_cache::reset must not throw");

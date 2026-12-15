@@ -270,7 +270,8 @@ cases where a connection has to cross an API boundary. If that alias outlives th
 connection is closed normally instead of being returned to a destroyed pool.
 
 A leased connection returns to the pool only after the lease object, every `shared()` alias, and
-every statement or result created from it are destroyed: statements retain the lease internally, so
+every statement, result, session, or unfinished backup created from it are destroyed: they retain
+the lease internally, so
 a live cursor keeps its connection out of the pool even when the lease object itself is already
 gone. A pool that is exhausted in this state blocks in `acquire()` (or creates another connection
 while below its capacity) instead of handing the same connection to a second borrower. Before a

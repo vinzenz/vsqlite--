@@ -5,6 +5,7 @@
 #include <sqlite/execute.hpp>
 #include <sqlite/function.hpp>
 #include <sqlite/json_fts.hpp>
+#include <sqlite/private/private_accessor.hpp>
 #include <sqlite/query.hpp>
 #include <sqlite/transaction.hpp>
 
@@ -14,6 +15,7 @@
 #include <array>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -842,4 +844,47 @@ TEST(CommandQueryTest, ColumnLookupByNameWorksForNarrowAndWideRows) {
         }
         EXPECT_EQ(rows, 1);
     }
+}
+
+TEST(CommandQueryTest, VariadicCallAfterAFailedStepRunsWithTheNewArguments) {
+    // sqlite3_reset returns the error of the previous evaluation. The variadic
+    // forms used to rethrow it, so the call after a failure failed again with
+    // the old error and ran nothing.
+    sqlite::connection conn(":memory:");
+    sqlite::execute(conn, "CREATE TABLE t(x INTEGER UNIQUE);", true);
+    sqlite::command insert(conn, "INSERT INTO t(x) VALUES (?);");
+    insert(1);
+    EXPECT_THROW(insert(1), sqlite::database_exception);
+    EXPECT_NO_THROW(insert(2));
+    EXPECT_EQ(scalar_int(conn, "SELECT COUNT(*) FROM t;"), 2);
+
+    sqlite::query q(conn, "SELECT abs(?);");
+    EXPECT_THROW(
+        {
+            for (auto &row : q.each(std::numeric_limits<std::int64_t>::min())) {
+                (void)row;
+            }
+        },
+        sqlite::database_exception);
+    std::vector<std::int64_t> values;
+    for (auto &row : q.each(std::int64_t{-5})) {
+        values.push_back(row.get<std::int64_t>(0));
+    }
+    EXPECT_EQ(values, (std::vector<std::int64_t>{5}));
+}
+
+TEST(CommandQueryTest, ExecuteScriptLimitsEachStatementNotTheWholeScript) {
+    // Scripts used to be prepared with an explicit length, so SQLite copied and
+    // length-checked the whole remaining script for every statement: long
+    // scripts of short statements failed with SQLITE_TOOBIG, and run time grew
+    // quadratically with the script size.
+    sqlite::connection conn(":memory:");
+    sqlite3_limit(sqlite::private_accessor::get_handle(conn), SQLITE_LIMIT_SQL_LENGTH, 1000);
+    std::string script = "CREATE TABLE t(x INTEGER);\n";
+    for (int i = 0; i < 500; ++i) {
+        script += "INSERT INTO t(x) VALUES (" + std::to_string(i) + ");\n";
+    }
+    ASSERT_GT(script.size(), 10000u);
+    EXPECT_NO_THROW(sqlite::execute_script(conn, script));
+    EXPECT_EQ(scalar_int(conn, "SELECT COUNT(*) FROM t;"), 500);
 }

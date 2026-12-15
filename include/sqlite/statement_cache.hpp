@@ -113,11 +113,11 @@ inline namespace v2 {
 
         /// Finalizes every idle statement. Statements currently checked out are unaffected
         /// and may be returned later.
-        void clear(sqlite3 *db);
+        void clear(sqlite3 *db) noexcept;
 
         /// Finalizes every idle statement and installs @p cfg. Statements checked out while
         /// the cache is reconfigured are judged by the new configuration when they return.
-        void reset(statement_cache_config cfg);
+        void reset(statement_cache_config cfg) noexcept;
 
         /// Returns the active configuration.
         statement_cache_config config() const;

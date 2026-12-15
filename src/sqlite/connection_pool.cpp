@@ -5,7 +5,6 @@
 
 #include <sqlite3.h>
 
-#include <algorithm>
 
 namespace sqlite {
 inline namespace v2 {
@@ -158,8 +157,19 @@ inline namespace v2 {
     }
 
     connection_pool::lease connection_pool::try_acquire_for(std::chrono::milliseconds timeout) {
-        return acquire_until(std::chrono::steady_clock::now() +
-                             std::max(timeout, std::chrono::milliseconds::zero()));
+        using clock = std::chrono::steady_clock;
+        auto now    = clock::now();
+        if (timeout <= std::chrono::milliseconds::zero()) {
+            return acquire_until(now);
+        }
+        // now + timeout must not overflow the clock's representation; a timeout that
+        // reaches beyond the clock's range is a wait without a deadline.
+        auto representable =
+            std::chrono::duration_cast<std::chrono::milliseconds>(clock::time_point::max() - now);
+        if (timeout >= representable) {
+            return acquire_until(std::nullopt);
+        }
+        return acquire_until(now + std::chrono::duration_cast<clock::duration>(timeout));
     }
 
     connection_pool::lease

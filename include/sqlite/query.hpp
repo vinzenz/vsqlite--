@@ -351,7 +351,7 @@ inline namespace v2 {
          */
         template <typename... Args, typename = std::enable_if_t<(sizeof...(Args) > 0)>>
         result_range each(Args &&...args) {
-            reset_statement();
+            rewind_for_new_call();
             positional_call_guard guard{*this};
             ((void)(*this % std::forward<Args>(args)), ...);
             return each();

@@ -127,6 +127,14 @@ inline namespace v2 {
             throw database_exception_code(sqlite3_errmsg(get_handle()), err, m_sql);
     }
 
+    void command::rewind_for_new_call() {
+        access_check();
+        // sqlite3_reset rewinds the statement even when it returns the error of the
+        // previous evaluation. That error was already thrown by the step that failed,
+        // so a fresh call must not report it a second time.
+        sqlite3_reset(stmt);
+    }
+
     void command::prepare() {
         private_accessor::acccess_check(m_con);
         auto state = private_accessor::state(m_con);

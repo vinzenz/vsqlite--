@@ -256,7 +256,8 @@ inline namespace v2 {
     }
 
     session::session(connection &con, std::string_view schema, session_options options) :
-        state_(private_accessor::state(con)), handle_(nullptr) {
+        state_(private_accessor::state(con)), lease_token_(private_accessor::keep_alive(con)),
+        handle_(nullptr) {
         ensure_session_available();
         sqlite3_session *raw = nullptr;
         auto normalized      = normalize_schema(schema);
@@ -284,11 +285,13 @@ inline namespace v2 {
             }
         }
         handle_ = nullptr;
+        lease_token_.reset(); // may return a pooled connection; the session is gone by now
         state_.reset();
     }
 
     session::session(session &&other) noexcept :
-        state_(std::move(other.state_)), handle_(other.handle_) {
+        state_(std::move(other.state_)), lease_token_(std::move(other.lease_token_)),
+        handle_(other.handle_) {
         other.handle_ = nullptr;
     }
 
@@ -296,6 +299,7 @@ inline namespace v2 {
         if (this != &other) {
             destroy();
             state_        = std::move(other.state_);
+            lease_token_  = std::move(other.lease_token_);
             handle_       = other.handle_;
             other.handle_ = nullptr;
         }

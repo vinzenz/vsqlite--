@@ -49,13 +49,15 @@
  *
  * The pool hands out scoped leases that automatically return the connection to the pool when
  * destroyed, allowing applications to share a small set of connections across many callers.
- * Statements and results created from a leased connection retain the lease internally, so the
- * connection returns to the pool only after the lease and every dependent operation finished.
+ * Statements, results, sessions, and backups created from a leased connection retain the lease
+ * internally, so the connection returns to the pool only after the lease and every dependent
+ * operation finished.
  *
  * A connection is used by one thread at a time: the pool never hands a connection to a second
- * caller while a lease, an alias from lease::shared(), or a dependent statement or result still
- * refers to it. Before a returned connection becomes available again, a transaction the borrower
- * left open is rolled back; a connection that cannot be rolled back is closed and replaced.
+ * caller while a lease, an alias from lease::shared(), or a dependent statement, result,
+ * session, or backup still refers to it. Before a returned connection becomes available again, a
+ * transaction the borrower left open is rolled back; a connection that cannot be rolled back is
+ * closed and replaced.
  */
 namespace sqlite {
 inline namespace v2 {
@@ -142,7 +144,9 @@ inline namespace v2 {
 
         /**
          * @brief Like acquire(), but waits at most @p timeout for a connection and returns an
-         * empty lease if none became available in time.
+         * empty lease if none became available in time. A zero or negative timeout behaves
+         * like try_acquire(); a timeout beyond the range of std::chrono::steady_clock (such as
+         * std::chrono::milliseconds::max()) waits like acquire().
          */
         lease try_acquire_for(std::chrono::milliseconds timeout);
 

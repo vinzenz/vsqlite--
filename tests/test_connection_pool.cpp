@@ -1,12 +1,15 @@
 #include "test_common.hpp"
 
+#include <sqlite/backup.hpp>
 #include <sqlite/connection_pool.hpp>
 #include <sqlite/execute.hpp>
 #include <sqlite/query.hpp>
+#include <sqlite/session.hpp>
 #include <sqlite/transaction.hpp>
 
 #include <chrono>
 #include <future>
+#include <memory>
 #include <stdexcept>
 #include <thread>
 
@@ -159,4 +162,57 @@ TEST(ConnectionPoolTest, TryAcquireForWaitsForAReturnedConnection) {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     first = {};
     EXPECT_TRUE(waiter.get());
+}
+
+TEST(ConnectionPoolTest, TryAcquireForWithAnUnboundedTimeoutWaits) {
+    // now() + milliseconds::max() overflowed, so the call gave up immediately.
+    sqlite::connection_pool pool(1, sqlite::connection_pool::make_factory(":memory:"));
+    auto first    = pool.acquire();
+    auto releaser = std::async(std::launch::async, [lease = std::move(first)]() mutable {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        lease = {};
+    });
+    auto second   = pool.try_acquire_for(std::chrono::milliseconds::max());
+    EXPECT_TRUE(second.valid());
+    releaser.get();
+}
+
+TEST(ConnectionPoolTest, SessionKeepsItsConnectionLeased) {
+    VSQLITE_REQUIRE_SESSIONS_SUPPORTED();
+    sqlite::connection_pool pool(1, sqlite::connection_pool::make_factory(":memory:"));
+    std::unique_ptr<sqlite::session> tracker;
+    {
+        auto lease = pool.acquire();
+        sqlite::execute(*lease, "CREATE TABLE items(id INTEGER PRIMARY KEY);", true);
+        tracker = std::make_unique<sqlite::session>(*lease);
+        tracker->attach_all();
+    }
+    // The session still records changes on the connection, so it must not be
+    // handed to another borrower, whose writes would end up in the changeset.
+    EXPECT_FALSE(pool.try_acquire());
+    EXPECT_TRUE(tracker->changeset().empty());
+    tracker.reset();
+    EXPECT_TRUE(pool.try_acquire());
+}
+
+TEST(ConnectionPoolTest, BackupKeepsItsConnectionsLeasedUntilFinished) {
+    sqlite::connection_pool pool(1, sqlite::connection_pool::make_factory(":memory:"));
+    sqlite::connection target(":memory:");
+    std::unique_ptr<sqlite::backup> job;
+    {
+        auto lease = pool.acquire();
+        sqlite::execute(*lease, "CREATE TABLE items(id INTEGER PRIMARY KEY);", true);
+        job = std::make_unique<sqlite::backup>(target, *lease);
+    }
+    EXPECT_FALSE(pool.try_acquire());
+    while (job->step(1)) {
+    }
+    job->finish();
+    // A finished backup no longer uses the connection.
+    EXPECT_TRUE(pool.try_acquire());
+    job.reset();
+    sqlite::query q(target, "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'items';");
+    auto res = q.get_result();
+    ASSERT_TRUE(res->next_row());
+    EXPECT_EQ(res->get<int>(0), 1);
 }

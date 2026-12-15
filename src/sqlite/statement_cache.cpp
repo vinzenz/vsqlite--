@@ -69,14 +69,6 @@ void report_reset_failure(sqlite::statement_cache_error_hook const &hook,
     }
 }
 
-// Finalizes statements that were detached from the bookkeeping while the cache
-// lock was held. SQLite takes the connection mutex inside sqlite3_finalize, so
-// this always runs after the cache lock has been released.
-void finalize_all(std::vector<sqlite3_stmt *> const &statements) noexcept {
-    for (sqlite3_stmt *stmt : statements) {
-        sqlite3_finalize(stmt);
-    }
-}
 } // namespace
 
 namespace sqlite {
@@ -219,33 +211,32 @@ inline namespace v2 {
         return config_;
     }
 
-    void statement_cache::clear(sqlite3 *) {
-        std::vector<sqlite3_stmt *> idle;
+    // Neither clear() nor reset() allocates: the idle entries are spliced into a local
+    // list under the lock and finalized after it is released. clear() runs from the
+    // connection state's destructor, where a std::bad_alloc would terminate the process.
+    void statement_cache::clear(sqlite3 *) noexcept {
+        lru_list idle;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            idle.reserve(lru_.size());
-            for (auto &node : lru_) {
-                idle.push_back(node.stmt);
-            }
-            lru_.clear();
+            idle.splice(idle.end(), lru_);
             map_.clear();
         }
-        finalize_all(idle);
+        for (auto &node : idle) {
+            sqlite3_finalize(node.stmt);
+        }
     }
 
-    void statement_cache::reset(statement_cache_config cfg) {
-        std::vector<sqlite3_stmt *> idle;
+    void statement_cache::reset(statement_cache_config cfg) noexcept {
+        lru_list idle;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            idle.reserve(lru_.size());
-            for (auto &node : lru_) {
-                idle.push_back(node.stmt);
-            }
-            lru_.clear();
+            idle.splice(idle.end(), lru_);
             map_.clear();
             config_ = cfg;
         }
-        finalize_all(idle);
+        for (auto &node : idle) {
+            sqlite3_finalize(node.stmt);
+        }
     }
 } // namespace v2
 } // namespace sqlite

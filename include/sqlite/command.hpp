@@ -135,7 +135,7 @@ inline namespace v2 {
             if constexpr (sizeof...(Args) == 0) {
                 return operator()();
             } else {
-                reset_statement();
+                rewind_for_new_call();
                 positional_call_guard guard{*this};
                 ((void)(*this % std::forward<Args>(args)), ...);
                 return step();
@@ -280,6 +280,11 @@ inline namespace v2 {
                 self.last_arg_idx = 0;
             }
         };
+
+        /// Rewinds the statement for a new variadic call, keeping its bindings. Unlike
+        /// reset_statement(), it does not report the error of the previous evaluation,
+        /// which the failed step already threw.
+        void rewind_for_new_call();
 
         void access_check() const;
         bool step();

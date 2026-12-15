@@ -80,8 +80,8 @@ inline namespace v2 {
      *
      * \throws database_exception_code with the SQLite result code if a statement cannot be
      *         prepared or run. Its sql() holds the failing statement, or for a statement that
-     *         does not compile, the rest of the script starting at it. SQLITE_TOOBIG for text
-     *         over 2 GiB.
+     *         does not compile, the rest of the script starting at it. Each statement is
+     *         subject to SQLite's own statement length limit (SQLITE_LIMIT_SQL_LENGTH).
      * \throws database_exception if \p sql contains a NUL character.
      */
     void execute_script(connection &con, std::string_view sql);

@@ -13,7 +13,9 @@
   are still accepted. The new `sqlite::execute_script()` runs every statement of a script.
   **Behavior change:** code that relied on the extra statements being ignored now throws.
 - Fixed a heap-use-after-free when a `sqlite::session` or `sqlite::backup` outlived its
-  `sqlite::connection` object. Both now keep the native handle alive until they are destroyed.
+  `sqlite::connection` object. Both now keep the native handle alive until they are destroyed,
+  and a connection leased from a pool stays leased while a session or an unfinished backup
+  uses it, so it is never handed to another borrower in the meantime.
 - Fixed `sqlite::connection_pool` handing a transaction left open by one borrower to the next
   one: returned connections are rolled back (and replaced if that fails). A factory that
   returns no connection now makes `acquire()` throw instead of producing a lease that crashes
@@ -24,7 +26,9 @@
   locks instead of failing immediately with `SQLITE_BUSY`.
 - Fixed `query::each(args...)` failing with `SQLITE_MISUSE` when called a second time on the
   same query. It now rewinds the statement first, like the variadic `command::operator()`.
-  A variadic call whose binding throws no longer shifts the arguments of the next call.
+  A variadic call whose binding throws no longer shifts the arguments of the next call, and
+  the variadic `command::operator()` no longer fails with the previous run's error after a
+  failed execution: it runs with the new arguments.
 - Fixed savepoint names being inserted into SQL unquoted, which broke names with spaces,
   quotes, or keywords. Empty names are rejected.
 - Fixed `get_wal_mode()` throwing for databases with `journal_mode=OFF`; `wal_mode` gains an
