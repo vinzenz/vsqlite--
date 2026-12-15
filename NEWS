@@ -1,3 +1,10 @@
+# vsqlite++ (unreleased)
+
+- Fixed the vcpkg overlay port in a release installing the previous release: the port in the
+  0.5.0 tag and source archive declared and downloaded 0.4.2. The port now builds the source
+  tree it is part of, so it always installs the release it ships with, and it fails if
+  `vcpkg.json` and `VERSION` disagree.
+
 # vsqlite++ 0.5.0
 
 - **ABI:** 0.5.0 is not binary compatible with 0.4.x; rebuild programs that use it. Until 1.0

@@ -2,11 +2,9 @@ cmake_minimum_required(VERSION 3.21)
 
 project(vsqlitepp_vcpkg_consumer LANGUAGES CXX)
 
-# Consumer for the vcpkg overlay port (packaging/vcpkg). The port installs the
-# pinned released version of vsqlitepp, not the current checkout, so this
-# consumer sticks to the headers that released versions advertise. Compile each
-# public header and the SQL function API coverage against the current source
-# lives in tests/package_consumers/{install,headers}.
+# Consumer for the vcpkg overlay port (packaging/vcpkg), which builds the
+# vsqlite++ source tree it is part of. Compiling each public header and the SQL
+# function API coverage lives in tests/package_consumers/{install,headers}.
 
 find_package(vsqlitepp CONFIG REQUIRED)
 

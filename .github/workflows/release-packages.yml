@@ -180,15 +180,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check tag against VERSION
+      - name: Check tag and package versions against VERSION
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           version="$(cat VERSION)"
+          failed=0
           if [ "${TAG_NAME}" != "v${version}" ]; then
             echo "::error::Tag ${TAG_NAME} does not match VERSION ${version}"
-            exit 1
+            failed=1
           fi
+          vcpkg_version="$(jq -r .version packaging/vcpkg/vsqlitepp/vcpkg.json)"
+          if [ "${vcpkg_version}" != "${version}" ]; then
+            echo "::error::packaging/vcpkg/vsqlitepp/vcpkg.json declares ${vcpkg_version}, VERSION is ${version}"
+            failed=1
+          fi
+          exit "${failed}"
 
       - name: Download artifacts
         uses: actions/download-artifact@v4

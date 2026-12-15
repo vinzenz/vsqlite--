@@ -92,11 +92,13 @@ By default, `vsqlite++` uses `find_package(SQLite3 REQUIRED)`. If you want SQLit
 
 ## vcpkg Overlay Port
 
-This repository includes a vcpkg overlay port under `packaging/vcpkg`. Until `vsqlitepp` is available from the curated registry, install it with:
+This repository includes a vcpkg overlay port under `packaging/vcpkg`. It builds the source tree it is part of, so the port in a release tag or source archive installs exactly that release. Until `vsqlitepp` is available from the curated registry, install it from a checkout or an unpacked source archive:
 
 ```bash
-vcpkg install vsqlitepp --overlay-ports=packaging/vcpkg
+vcpkg install vsqlitepp --overlay-ports=path/to/vsqlite++/packaging/vcpkg
 ```
+
+vcpkg's binary cache keys a package by its port files, not by the source tree. Every release changes the port's version, but when you build changed sources of the same version (for example `master` between releases), add `--no-binarycaching` so vcpkg rebuilds instead of reusing an older build.
 
 Then consume it from CMake through the vcpkg toolchain:
 
