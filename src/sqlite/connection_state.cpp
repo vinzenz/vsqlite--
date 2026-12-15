@@ -35,6 +35,8 @@
 
 #include <utility>
 
+#include "threading_internal.hpp"
+
 namespace sqlite {
 inline namespace v2 {
     connection_state::connection_state(filesystem_adapter_ptr fs) :
@@ -54,6 +56,7 @@ inline namespace v2 {
             cache.clear(handle);
             sqlite3_close_v2(handle);
             handle = nullptr;
+            detail::unregister_native_connection();
         }
     }
 } // namespace v2

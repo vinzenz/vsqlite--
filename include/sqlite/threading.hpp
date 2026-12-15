@@ -38,6 +38,12 @@
  *
  * SQLite needs to be configured exactly once before any connections are opened; these functions
  * provide a type-safe way to do so from C++.
+ *
+ * Independently of the global mode, every connection this library opens uses
+ * `SQLITE_OPEN_FULLMUTEX`, so its native handle is serialized whenever SQLite was built with
+ * mutexes. The library's own objects (connection, command, query, result, ...) are still not
+ * meant to be used from several threads at once: give each thread its own connection, or hand
+ * connections between threads with `sqlite::connection_pool`.
  */
 namespace sqlite {
 inline namespace v2 {
@@ -49,10 +55,23 @@ inline namespace v2 {
         serialized     ///< Full mutexing that allows sharing a connection across threads.
     };
 
-    /// Calls `sqlite3_config` to switch SQLite into the requested threading mode.
+    /**
+     * @brief Switches SQLite into the requested threading mode with `sqlite3_config`.
+     *
+     * Call it once, early, before any connection exists: reconfiguring requires
+     * `sqlite3_shutdown()`, which is not safe while connections are open. The first successful
+     * call fixes the mode for the rest of the process.
+     *
+     * @return \c true if SQLite now runs in @p mode. \c false if SQLite rejected the mode (a
+     * build without mutexes cannot be serialized), or if the mode was already fixed by an
+     * earlier call or connections opened by this library are still open, and it differs from
+     * @p mode. Connections opened through the SQLite C API directly are not tracked; do not
+     * call this function while such connections exist.
+     */
     bool configure_threading(threading_mode mode);
 
-    /// Returns the currently configured `threading_mode`.
+    /// Returns the threading mode SQLite runs in: the mode set by configure_threading(), or
+    /// before that, the default of the SQLite build (`sqlite3_threadsafe()`).
     threading_mode current_threading_mode();
 
 } // namespace v2

@@ -51,6 +51,7 @@
 #include <sqlite3.h>
 
 #include "sql_text.hpp"
+#include "threading_internal.hpp"
 
 namespace {
 // Classification of a database name handed to connection::open() or attach().
@@ -512,13 +513,15 @@ inline namespace v2 {
 
     void connection::open_with_flags(std::string const &db, int flags) {
         sqlite3 *tmp = nullptr;
-        int err      = sqlite3_open_v2(db.c_str(), &tmp, flags, nullptr);
+        detail::register_native_connection();
+        int err = sqlite3_open_v2(db.c_str(), &tmp, flags, nullptr);
         if (err != SQLITE_OK) {
             std::string message = tmp ? sqlite3_errmsg(tmp) : "Could not open database";
 
             if (tmp) {
                 sqlite3_close(tmp);
             }
+            detail::unregister_native_connection();
             throw database_exception_code(message, err);
         }
         state_->handle = tmp;
@@ -546,6 +549,7 @@ inline namespace v2 {
         if (err != SQLITE_OK)
             throw database_exception_code(sqlite3_errmsg(state_->handle), err);
         state_->handle = nullptr;
+        detail::unregister_native_connection();
     }
 
     void connection::access_check() {

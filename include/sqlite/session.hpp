@@ -146,9 +146,9 @@ inline namespace v2 {
     /// points into SQLite-internal storage that is invalidated after the handler returns.
     struct changeset_conflict {
         /// Why the change conflicted.
-        changeset_conflict_type type;
+        changeset_conflict_type type = changeset_conflict_type::data;
         /// The operation recorded for the conflicting change.
-        changeset_operation operation;
+        changeset_operation operation = changeset_operation::unknown;
         /// Name of the affected table (empty when unavailable).
         std::string table;
 
