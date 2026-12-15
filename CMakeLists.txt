@@ -26,6 +26,7 @@ else()
 endif()
 option(VSQLITE_BUILD_TESTS "Build unit tests" ${VSQLITE_BUILD_TESTS_DEFAULT})
 option(VSQLITE_ENABLE_COVERAGE "Enable code coverage instrumentation" OFF)
+option(VSQLITE_WARNINGS_AS_ERRORS "Treat compiler warnings in the library as errors" OFF)
 
 set(VSQLITE_BUNDLED_SQLITE_DEFAULT OFF)
 if(VSQLITE_BUILD_TESTS)
@@ -129,6 +130,13 @@ target_compile_options(vsqlitepp
     $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>>:-Wall -Wextra -Wpedantic>
     $<$<CXX_COMPILER_ID:MSVC>:/permissive- /W4>
 )
+if(VSQLITE_WARNINGS_AS_ERRORS)
+  target_compile_options(vsqlitepp
+    PRIVATE
+      $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>>:-Werror>
+      $<$<CXX_COMPILER_ID:MSVC>:/WX>
+  )
+endif()
 
 # Link the SQLite target by name so exported targets stay relocatable:
 # consumers re-resolve the dependency instead of keeping a build-machine path.

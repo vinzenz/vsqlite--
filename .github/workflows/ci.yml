@@ -145,6 +145,84 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1
         run: ctest --preset asan
 
+  thread-sanitizer:
+    name: Sanitizers (TSan)
+    runs-on: ubuntu-24.04
+    env:
+      CXX: clang++
+      CC: clang
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang
+
+      - name: Limit ASLR entropy for TSan
+        # TSan's shadow memory layout cannot handle the 32 bits of mmap randomization
+        # that recent runner kernels use.
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Configure
+        run: cmake --preset tsan
+
+      - name: Build
+        run: cmake --build --preset tsan
+
+      - name: Test
+        # The preset sets TSAN_OPTIONS, including the suppressions in tests/tsan.supp
+        # for SQLite's intentionally lock-free WAL-index reads.
+        run: ctest --preset tsan --output-on-failure
+
+  latest-compilers:
+    name: Latest ${{ matrix.compiler }} (Arch Linux)
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: GCC
+            cc: gcc
+            cxx: g++
+          - compiler: Clang
+            cc: clang
+            cxx: clang++
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+
+    steps:
+      - name: Install dependencies
+        run: pacman -Syu --noconfirm --needed base-devel cmake ninja clang git sqlite
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show compiler version
+        run: ${{ matrix.cxx }} --version
+
+      - name: Configure (bundled SQLite)
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DVSQLITE_BUILD_EXAMPLES=ON -DVSQLITE_BUNDLED_SQLITE=ON -DVSQLITE_WARNINGS_AS_ERRORS=ON
+
+      - name: Build (bundled SQLite)
+        run: cmake --build build
+
+      - name: Test (bundled SQLite)
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Configure (system SQLite)
+        run: cmake -S . -B build-system -G Ninja -DCMAKE_BUILD_TYPE=Release -DVSQLITE_BUILD_TESTS=ON -DVSQLITE_BUNDLED_SQLITE=OFF -DVSQLITE_WARNINGS_AS_ERRORS=ON
+
+      - name: Build (system SQLite)
+        run: cmake --build build-system
+
+      - name: Test (system SQLite)
+        run: ctest --test-dir build-system --output-on-failure
+
   stripped-sqlite:
     name: Stripped external SQLite (absence reporting)
     runs-on: ubuntu-24.04
