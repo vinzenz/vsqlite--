@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - 'v*'
+  # A manual run builds and checks every package without publishing anything, so the
+  # packaging can be tested before a release is tagged.
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -166,6 +169,7 @@ jobs:
 
   publish:
     name: Upload to GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     needs:
       - deb-install
@@ -173,6 +177,19 @@ jobs:
       - arch-linux
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check tag against VERSION
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          version="$(cat VERSION)"
+          if [ "${TAG_NAME}" != "v${version}" ]; then
+            echo "::error::Tag ${TAG_NAME} does not match VERSION ${version}"
+            exit 1
+          fi
+
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
@@ -185,8 +202,17 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          gh release view "${TAG_NAME}" >/dev/null 2>&1 || \
-            gh release create "${TAG_NAME}" --title "${TAG_NAME}" --notes "Release ${TAG_NAME}"
+          version="${TAG_NAME#v}"
+          notes="docs/releases/${version}.md"
+          if ! gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            if [ -f "${notes}" ]; then
+              gh release create "${TAG_NAME}" --verify-tag --title "vsqlite++ ${version}" \
+                --notes-file "${notes}"
+            else
+              gh release create "${TAG_NAME}" --verify-tag --title "vsqlite++ ${version}" \
+                --notes "Release ${TAG_NAME}"
+            fi
+          fi
           gh release upload "${TAG_NAME}" dist/* --clobber
 
       - name: Verify published assets

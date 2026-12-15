@@ -107,15 +107,17 @@ target_link_libraries(my_app PRIVATE vsqlite::vsqlitepp)
 
 ## Release Packages
 
-Release tags matching `v*` build and attach native Linux packages to the GitHub release. Each package format is built inside the distribution it targets:
+Release tags matching `v*` build and attach native Linux packages to the GitHub release. When the tag has no release yet, it is created with the title `vsqlite++ <version>` and the notes in `docs/releases/<version>.md`; a tag that does not match `VERSION` is rejected. Running the **Release Packages** workflow manually builds and checks every package without publishing anything. Each package format is built inside the distribution it targets:
 
 - DEB packages via CPack's DEB generator on Ubuntu 24.04 (`amd64`).
 - RPM packages via CPack's RPM generator inside a Fedora 43 container (`x86_64`).
 - Arch Linux pacman packages from `packaging/arch/PKGBUILD` in an `archlinux:base-devel` container (`x86_64`).
 
-The RPM is no longer produced on Ubuntu: building it with Fedora's own `rpmbuild` yields target-native install paths (`/usr/lib64`) and dependency names. Its release is dist-tagged (for example `vsqlitepp-0.4.2-1.fc43.x86_64.rpm`) and declares `sqlite-libs` as the runtime dependency, the Fedora package that owns `libsqlite3.so.0`. The automatically generated soname requirements cover the technical dependency; the explicit name documents the intended runtime package.
+The RPM is no longer produced on Ubuntu: building it with Fedora's own `rpmbuild` yields target-native install paths (`/usr/lib64`) and dependency names. Its release is dist-tagged (for example `vsqlitepp-0.5.0-1.fc43.x86_64.rpm`) and declares `sqlite-libs` as the runtime dependency, the Fedora package that owns `libsqlite3.so.0`. The automatically generated soname requirements cover the technical dependency; the explicit name documents the intended runtime package.
 
 All packages install under `/usr` and combine runtime and development files in a single package: the `libvsqlitepp` shared library, the public headers, the `vsqlite::vsqlitepp` CMake package config, and documentation. There is no separate runtime/dev split.
+
+Until 1.0, any minor release may change the ABI, so the shared library's soname carries the minor version (`libvsqlitepp.so.0.5` for every 0.5.x release). Programs built against one 0.x series never load the library of another; rebuild them when moving to a new minor release. `-DVSQLITEPP_SOVERSION=...` overrides the soname version. The CMake package follows the same rule: `find_package(vsqlitepp 0.5)` accepts any 0.5.x but not 0.4 or 0.6.
 
 Native packages always link against the distribution's external SQLite package (`libsqlite3-0` on Debian and Ubuntu, `sqlite-libs` on Fedora, `sqlite` on Arch) and never ship SQLite themselves. `VSQLITE_BUNDLED_SQLITE=ON` is a source-build option only (plain CMake, FetchContent, CPM.cmake, vcpkg): it installs a private static SQLite archive and headers next to VSQLite++ so such consumers do not depend on a system SQLite.
 

@@ -34,7 +34,17 @@ if(VSQLITE_BUILD_TESTS)
 endif()
 option(VSQLITE_BUNDLED_SQLITE "Build and link bundled SQLite3" ${VSQLITE_BUNDLED_SQLITE_DEFAULT})
 
-set(VSQLITEPP_SOVERSION "${PROJECT_VERSION_MAJOR}" CACHE STRING "Shared object version to use")
+# Before 1.0 any minor release may change the ABI, so the soname carries the minor version
+# (libvsqlitepp.so.0.5): binaries built against one 0.x series never load another one.
+# The CMake package follows the same rule: find_package(vsqlitepp 0.4) does not accept 0.5.
+if(PROJECT_VERSION_MAJOR EQUAL 0)
+  set(VSQLITEPP_DEFAULT_SOVERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
+  set(VSQLITEPP_PACKAGE_COMPATIBILITY SameMinorVersion)
+else()
+  set(VSQLITEPP_DEFAULT_SOVERSION "${PROJECT_VERSION_MAJOR}")
+  set(VSQLITEPP_PACKAGE_COMPATIBILITY SameMajorVersion)
+endif()
+set(VSQLITEPP_SOVERSION "${VSQLITEPP_DEFAULT_SOVERSION}" CACHE STRING "Shared object version to use")
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -322,7 +332,7 @@ if(VSQLITE_ENABLE_INSTALL)
   write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/vsqliteppConfigVersion.cmake"
     VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMajorVersion
+    COMPATIBILITY ${VSQLITEPP_PACKAGE_COMPATIBILITY}
   )
 
   install(FILES

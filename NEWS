@@ -1,5 +1,9 @@
-# vsqlite++ (unreleased)
+# vsqlite++ 0.5.0
 
+- **ABI:** 0.5.0 is not binary compatible with 0.4.x; rebuild programs that use it. Until 1.0
+  the shared library's soname carries the minor version (`libvsqlitepp.so.0.5`), so a program
+  built against one 0.x series never loads the library of another, and
+  `find_package(vsqlitepp 0.5)` accepts only 0.5.x.
 - Fixed data races in the statement cache found by ThreadSanitizer: the cache now holds its
   lock only for bookkeeping and never while SQLite runs, statements are reset and finalized
   outside of it, and the cache can be reconfigured while other threads return statements.
@@ -82,6 +86,38 @@
   boundary, abort the application, and are rethrown to the caller. The fixed `replace` policy
   omits conflicts that SQLite does not allow replacing (missing rows, constraint and foreign
   key violations) instead of failing the application with `SQLITE_MISUSE`.
+- Added `connection::prepare()`, returning a move-only `sqlite::prepared_statement` with explicit
+  execution state: `execute(args...)` runs an argument set to completion and `rows(args...)`
+  returns a cursor. See `docs/prepared-statement.md`.
+- Added `connection::open_file()`, `open_memory()`, and `open_uri()`, which state the kind of
+  database location explicitly. Embedded NUL bytes are rejected, and options that contradict a
+  URI are rejected before opening.
+- Added `connection::capabilities()`, reporting which optional SQLite APIs (sessions, snapshots,
+  serialization) the linked SQLite provides. `serialize()` takes typed options.
+- Statements, results, and prepared statements retain the connection's internal state, so a
+  result may outlive both its query and the connection object, and a pooled connection returns
+  to the pool only after every operation using it has finished.
+- Binding, row access, and SQL function callbacks share one documented set of conversion rules,
+  with a checked numeric conversion that rejects narrowing.
+- Fixed `result::get_changes()` reporting the row count of the statement that ran before it.
+- Fixed the postfix query iterator (`*it++`) reading the row after the increment.
+- Fixed empty strings and blobs returned from SQL functions becoming NULL.
+- Fixed JSON path helpers not escaping quotes, backslashes, and control characters in keys, and
+  not doubling apostrophes when embedding a path in SQL text.
+- Fixed ownership of SQL function callbacks when registration fails, of deserialize buffers when
+  deserialization fails, and of buffers returned by `SQLITE_SERIALIZE_NOCOPY`; serialize errors
+  name the schema instead of always blaming a missing in-memory image.
+- Fixed the backup handle not being released when `finish()` reports an error. Savepoint and
+  statement-cache cleanup no longer throw from destructors, and repeated close, release, finish,
+  and reset calls are harmless.
+- Transaction and savepoint guards are no longer copyable; a copy rolled back or released the
+  scope while the original still considered itself active.
+- Packaging: a Conan recipe, a vcpkg overlay port, FetchContent and CPM.cmake support, and DEB,
+  RPM, and Arch Linux packages built for release tags. Running the release workflow manually
+  builds and checks the packages without publishing them.
+- CI runs the tests under AddressSanitizer, UndefinedBehaviorSanitizer, and ThreadSanitizer, with
+  the latest GCC and Clang, against a feature-stripped system SQLite, and builds consumers of
+  the installed package.
 
 # vsqlite++ 0.4.2
 
