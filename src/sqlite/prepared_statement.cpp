@@ -92,7 +92,8 @@ inline namespace v2 {
         range_(std::move(range)), execution_(std::move(execution)) {}
 
     cursor::cursor(cursor &&other) noexcept :
-        range_(other.range_), execution_(std::move(other.execution_)), begun_(other.begun_) {
+        range_(std::move(other.range_)), execution_(std::move(other.execution_)),
+        begun_(other.begun_) {
         other.range_ = query::result_range();
         other.begun_ = false;
     }
@@ -102,7 +103,7 @@ inline namespace v2 {
             if (execution_ && execution_->state == execution_state::executing) {
                 execution_->finish();
             }
-            range_       = other.range_;
+            range_       = std::move(other.range_);
             execution_   = std::move(other.execution_);
             begun_       = other.begun_;
             other.range_ = query::result_range();

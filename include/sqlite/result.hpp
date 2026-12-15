@@ -66,6 +66,7 @@ inline namespace v2 {
     struct query;
     struct result_construct_params_private;
     namespace detail {
+        bool step_statement(result_construct_params_private const &);
         bool end(result_construct_params_private const &);
         void reset(result_construct_params_private &);
     } // namespace detail

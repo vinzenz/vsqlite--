@@ -138,7 +138,12 @@ void measure(char const *label, MakeState &&make_state, Step &&step) {
 int main() {
     try {
         std::cout << "prepared statement benchmark (" << kIterations
-                  << " INSERT+SELECT rounds, in-memory database, Debug build)\n";
+                  << " INSERT+SELECT rounds, in-memory database, "
+#ifdef NDEBUG
+                  << "optimized build)\n";
+#else
+                  << "assertions enabled)\n";
+#endif
         measure<int>(
             "legacy objects per operation",
             [](sqlite::connection &) { return std::make_unique<int>(0); },

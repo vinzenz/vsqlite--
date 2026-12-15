@@ -44,6 +44,29 @@
 namespace sqlite {
 inline namespace v2 {
     namespace detail {
+        namespace {
+            std::string statement_sql(result_construct_params_private const &params) {
+                char const *text = sqlite3_sql(params.statement);
+                return text ? std::string(text) : std::string();
+            }
+        } // namespace
+
+        bool step_statement(result_construct_params_private const &params) {
+            int err = sqlite3_step(params.statement);
+            switch (err) {
+            case SQLITE_ROW:
+                return true;
+            case SQLITE_DONE:
+                return false;
+            case SQLITE_MISUSE:
+                throw database_misuse_exception_code(sqlite3_errmsg(params.db), err,
+                                                     statement_sql(params));
+            default:
+                throw database_exception_code(sqlite3_errmsg(params.db), err,
+                                              statement_sql(params));
+            }
+        }
+
         bool end(result_construct_params_private const &params) {
             return params.ended;
         }
@@ -70,12 +93,15 @@ inline namespace v2 {
                 }
             }
             if (err != SQLITE_OK)
-                throw database_exception_code(sqlite3_errmsg(params.db), err, params.sql);
+                throw database_exception_code(sqlite3_errmsg(params.db), err,
+                                              statement_sql(params));
         }
     } // namespace detail
 
-    result::result(construct_params p) : m_params(p) {
-        m_params->access_check();
+    result::result(construct_params p) : m_params(std::move(p)) {
+        if (!m_params || !m_params->statement_owner) {
+            throw database_exception("query result statement is no longer valid");
+        }
         m_columns = sqlite3_column_count(m_params->statement);
     }
 
@@ -83,7 +109,7 @@ inline namespace v2 {
 
     bool result::next_row() {
         if (!m_params->ended) {
-            m_params->ended = !m_params->step();
+            m_params->ended = !detail::step_statement(*m_params);
             if (m_params->ended) {
                 // The statement just finished, so sqlite3_changes() now reports the
                 // rows affected by it. Snapshot the count so statements executed
@@ -246,7 +272,8 @@ inline namespace v2 {
     }
 
     void result::access_check(int idx) {
-        m_params->access_check();
+        // The result owns its statement through statement_owner (checked once at
+        // construction), so only the column index needs checking per access.
         if (idx < 0 || idx >= m_columns)
             throw std::out_of_range("no such column index");
     }

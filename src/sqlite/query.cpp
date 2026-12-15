@@ -46,20 +46,6 @@ inline namespace v2 {
     query::~query() {}
 
     namespace {
-        bool step_result(sqlite3 *db, sqlite3_stmt *statement, std::string const &sql) {
-            int err = sqlite3_step(statement);
-            switch (err) {
-            case SQLITE_ROW:
-                return true;
-            case SQLITE_DONE:
-                return false;
-            case SQLITE_MISUSE:
-                throw database_misuse_exception_code(sqlite3_errmsg(db), err, sql);
-            default:
-                throw database_exception_code(sqlite3_errmsg(db), err, sql);
-            }
-        }
-
         void track_siblings(
             std::shared_ptr<result_construct_params_private> const &params,
             std::shared_ptr<result_sibling_registry_private> const &registry) {
@@ -74,55 +60,34 @@ inline namespace v2 {
         }
     } // namespace
 
-    std::shared_ptr<result> query::emit_result() {
-        auto owner           = shared_statement();
-        sqlite3 *db          = sqlite3_db_handle(stmt);
-        auto sql             = sql_text();
-        bool ended           = !step_result(db, stmt, sql);
-        auto params          = std::make_shared<result_construct_params_private>();
-        params->access_check = [owner]() {
-            if (!owner) {
-                throw database_exception("query result statement is no longer valid");
-            }
-        };
-        params->step = [db, statement = stmt, sql]() -> bool { return step_result(db, statement, sql); };
-        params->db           = db;
-        // The step above may already have completed the statement, in which case
-        // sqlite3_changes() reports this statement's count. Otherwise SQLite still
-        // attributes the previous statement's count to the connection, so report 0
-        // until result::next_row() sees the statement finish.
-        params->changes      = ended ? sqlite3_changes(db) : 0;
-        params->statement    = stmt;
-        params->statement_owner = std::move(owner);
-        params->sql          = std::move(sql);
-        params->ended        = ended;
+    std::shared_ptr<result> query::make_result(bool step_first) {
+        auto params             = std::make_shared<result_construct_params_private>();
+        params->db              = sqlite3_db_handle(stmt);
+        params->statement       = stmt;
+        params->statement_owner = shared_statement();
+        if (step_first) {
+            params->ended = !detail::step_statement(*params);
+            // The step above may already have completed the statement, in which case
+            // sqlite3_changes() reports this statement's count. Otherwise SQLite still
+            // attributes the previous statement's count to the connection, so report 0
+            // until result::next_row() sees the statement finish.
+            params->changes = params->ended ? sqlite3_changes(params->db) : 0;
+        }
+        // Without a first step the statement has not run yet, so sqlite3_changes() would
+        // report the count of whatever statement ran before on this connection; changes
+        // stays 0 until result::next_row() sees the statement finish.
         track_siblings(params, sibling_results_);
-        return std::shared_ptr<result>(new result(params));
+        return std::shared_ptr<result>(new result(std::move(params)));
+    }
+
+    std::shared_ptr<result> query::emit_result() {
+        access_check();
+        return make_result(true);
     }
 
     std::shared_ptr<result> query::get_result() {
         access_check();
-        auto owner           = shared_statement();
-        sqlite3 *db          = sqlite3_db_handle(stmt);
-        auto sql             = sql_text();
-        auto params          = std::make_shared<result_construct_params_private>();
-        params->access_check = [owner]() {
-            if (!owner) {
-                throw database_exception("query result statement is no longer valid");
-            }
-        };
-        params->step = [db, statement = stmt, sql]() -> bool { return step_result(db, statement, sql); };
-        params->db           = db;
-        // The statement has not run yet, so sqlite3_changes() would report the count
-        // of whatever statement ran before on this connection. Report 0 until
-        // result::next_row() sees the statement finish.
-        params->changes      = 0;
-        params->statement    = stmt;
-        params->statement_owner = std::move(owner);
-        params->sql          = std::move(sql);
-        params->ended        = false;
-        track_siblings(params, sibling_results_);
-        return std::shared_ptr<result>(new result(params));
+        return make_result(false);
     }
 
     query::result_range query::each() {
@@ -149,15 +114,20 @@ inline namespace v2 {
         if (!result_ || !cache_) {
             return;
         }
-        if (!cache_->lookup.empty()) {
+        if (!cache_->names.empty()) {
             return;
         }
         int columns = result_->get_column_count();
         cache_->names.reserve(columns);
         for (int i = 0; i < columns; ++i) {
-            auto name = result_->get_column_name(i);
-            cache_->lookup.emplace(name, i);
-            cache_->names.push_back(name);
+            cache_->names.push_back(result_->get_column_name(i));
+        }
+        // Narrow rows are searched linearly (see column_cache::index_of); only wide rows
+        // need the hash map.
+        if (cache_->names.size() > column_cache::linear_scan_limit) {
+            for (int i = 0; i < columns; ++i) {
+                cache_->lookup.emplace(cache_->names[static_cast<std::size_t>(i)], i);
+            }
         }
     }
 
@@ -352,7 +322,17 @@ inline namespace v2 {
     }
 
     int query::result_range::column_cache::index_of(std::string_view name) const {
-        auto it = lookup.find(std::string(name));
+        // For the usual handful of columns a linear scan beats hashing the name; the map
+        // keeps lookups in wide rows fast. Both find the first column with that name.
+        if (names.size() <= linear_scan_limit) {
+            for (std::size_t i = 0; i < names.size(); ++i) {
+                if (names[i] == name) {
+                    return static_cast<int>(i);
+                }
+            }
+            throw std::out_of_range("no such column name");
+        }
+        auto it = lookup.find(name);
         if (it == lookup.end()) {
             throw std::out_of_range("no such column name");
         }

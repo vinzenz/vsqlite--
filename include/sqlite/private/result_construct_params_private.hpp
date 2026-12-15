@@ -32,7 +32,6 @@ VSQLite++ - virtuosic bytes SQLite3 C++ wrapper
 #ifndef GUARD_SQLITE_RESULT_CONSTRUCT_PARAMS_PRIVATE_HPP_INCLUDED
 #define GUARD_SQLITE_RESULT_CONSTRUCT_PARAMS_PRIVATE_HPP_INCLUDED
 
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -55,16 +54,19 @@ inline namespace v2 {
         std::vector<std::weak_ptr<result_construct_params_private>> live;
     };
 
+    /** \brief execution state of one result, shared with the query that created it
+     *
+     * statement_owner keeps the prepared statement (and through it the connection's
+     * native handle) alive for as long as the result exists. Error messages take the
+     * statement's SQL text from sqlite3_sql(), so no copy of it is stored here.
+     */
     struct result_construct_params_private {
-        sqlite3 *db;
-        sqlite3_stmt *statement;
+        sqlite3 *db             = nullptr;
+        sqlite3_stmt *statement = nullptr;
         std::shared_ptr<void> statement_owner;
-        std::string sql;
-        int changes;
-        std::function<void()> access_check;
-        std::function<bool()> step;
+        int changes = 0;
         std::shared_ptr<result_sibling_registry_private> siblings;
-        bool ended;
+        bool ended = false;
     };
 } // namespace v2
 } // namespace sqlite

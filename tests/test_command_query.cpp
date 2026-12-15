@@ -820,3 +820,27 @@ TEST(CommandQueryTest, ExecuteScriptStopsAtTheFirstFailure) {
     EXPECT_THROW(sqlite::execute_script(conn, std::string_view("SELECT 1;\0SELECT 2;", 19)),
                  sqlite::database_exception);
 }
+
+TEST(CommandQueryTest, ColumnLookupByNameWorksForNarrowAndWideRows) {
+    sqlite::connection conn(":memory:");
+    // Narrow rows are searched linearly, wide rows through a hash map; both must
+    // resolve the first column of a duplicated name and reject unknown names.
+    for (int width : {3, 16, 17, 40}) {
+        SCOPED_TRACE(width);
+        std::string sql = "SELECT 0 AS dup";
+        for (int i = 1; i < width - 1; ++i) {
+            sql += ", " + std::to_string(i) + " AS c" + std::to_string(i);
+        }
+        sql += ", 99 AS dup;";
+        sqlite::query q(conn, sql);
+        int rows = 0;
+        for (auto &row : q.each()) {
+            ++rows;
+            EXPECT_EQ(row.get<int>("dup"), 0);
+            EXPECT_EQ(row.get<int>("c1"), 1);
+            EXPECT_EQ(row.get<int>("c" + std::to_string(width - 2)), width - 2);
+            EXPECT_THROW(row.get<int>("missing"), std::out_of_range);
+        }
+        EXPECT_EQ(rows, 1);
+    }
+}

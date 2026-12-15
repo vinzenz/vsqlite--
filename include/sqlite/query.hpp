@@ -34,6 +34,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <span>
@@ -44,7 +45,6 @@
 #include <vector>
 #include <type_traits>
 #include <variant>
-#include <memory>
 #include <sqlite/command.hpp>
 #include <sqlite/detail/type_helpers.hpp>
 #include <sqlite/ext/variant.hpp>
@@ -80,8 +80,20 @@ inline namespace v2 {
         class result_range {
         public:
             struct column_cache {
+                /// Hashes column names so lookups by std::string_view need no allocation.
+                struct name_hash {
+                    using is_transparent = void;
+                    std::size_t operator()(std::string_view name) const noexcept {
+                        return std::hash<std::string_view>{}(name);
+                    }
+                };
+                /// Rows with at most this many columns are searched linearly; wider rows use
+                /// the hash map, which is only filled for them.
+                static constexpr std::size_t linear_scan_limit = 16;
                 std::vector<std::string> names;
-                std::unordered_map<std::string, int> lookup;
+                std::unordered_map<std::string, int, name_hash, std::equal_to<>> lookup;
+                /// Returns the index of the first column called @p name.
+                /// \throws std::out_of_range if there is no such column.
                 int index_of(std::string_view name) const;
             };
 
@@ -346,6 +358,7 @@ inline namespace v2 {
         friend struct result;
         void access_check();
         bool step();
+        result_type make_result(bool step_first);
         std::shared_ptr<result_sibling_registry_private> sibling_results_;
     };
 } // namespace v2
