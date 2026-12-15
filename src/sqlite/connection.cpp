@@ -50,7 +50,7 @@
 #include <sqlite/prepared_statement.hpp>
 #include <sqlite3.h>
 
-#include "sql_identifier.hpp"
+#include "sql_text.hpp"
 
 namespace {
 // Classification of a database name handed to connection::open() or attach().

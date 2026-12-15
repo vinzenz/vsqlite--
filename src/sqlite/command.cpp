@@ -37,49 +37,15 @@
 #include <sqlite/private/private_accessor.hpp>
 #include <sqlite3.h>
 
+#include <format>
+
+#include "sql_text.hpp"
+
 namespace sqlite {
 inline namespace v2 {
 
     null_type nil = null_type();
 
-    namespace {
-        std::string_view trim_left(std::string const &sql) {
-            auto view = std::string_view(sql);
-            auto pos  = view.find_first_not_of(" \t\r\n");
-            if (pos == std::string_view::npos) {
-                return {};
-            }
-            view.remove_prefix(pos);
-            return view;
-        }
-
-        std::string first_token_upper(std::string const &sql) {
-            auto view = trim_left(sql);
-            std::string token;
-            for (char ch : view) {
-                if (std::isspace(static_cast<unsigned char>(ch)) || ch == ';' || ch == '(') {
-                    break;
-                }
-                token.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
-            }
-            return token;
-        }
-
-        bool is_schema_changing_statement(std::string const &sql) {
-            static constexpr std::array<const char *, 5> keywords = {"ATTACH", "DETACH", "CREATE",
-                                                                     "DROP", "ALTER"};
-            auto token                                            = first_token_upper(sql);
-            if (token.empty()) {
-                return false;
-            }
-            for (auto keyword : keywords) {
-                if (token == keyword) {
-                    return true;
-                }
-            }
-            return false;
-        }
-    } // namespace
 
     command::command(connection &con, std::string const &sql) :
         m_con(con), m_sql(sql), stmt(0), last_arg_idx(0) {
@@ -169,7 +135,7 @@ inline namespace v2 {
         // token, so the connection cannot return to its pool while the
         // statement (or a result reading from it) is still alive.
         auto lease_token   = private_accessor::keep_alive(m_con);
-        bool schema_change = is_schema_changing_statement(m_sql);
+        bool schema_change = detail::is_schema_changing_statement(m_sql);
         if (schema_change) {
             private_accessor::clear_statement_cache(m_con);
         }
@@ -190,6 +156,22 @@ inline namespace v2 {
         int err = sqlite3_prepare_v2(get_handle(), m_sql.c_str(), -1, &prepared, &tail);
         if (err != SQLITE_OK)
             throw database_exception_code(sqlite3_errmsg(get_handle()), err, m_sql);
+        if (prepared != nullptr && tail != nullptr) {
+            // A command runs exactly one statement. Text after it used to be ignored
+            // silently, so "CREATE ...; INSERT ..." ran only the CREATE.
+            auto rest = detail::skip_sql_trivia(tail);
+            if (!rest.empty()) {
+                sqlite3_finalize(prepared);
+                constexpr std::size_t excerpt_length = 40;
+                throw database_exception_code(
+                    std::format("SQL text holds more than one statement; a command runs only "
+                                "one. Use sqlite::execute_script() to run several statements. "
+                                "Extra text starts at: \"{}{}\"",
+                                rest.substr(0, excerpt_length),
+                                rest.size() > excerpt_length ? "..." : ""),
+                    SQLITE_ERROR, m_sql);
+            }
+        }
         stmt_owner_ = std::make_shared<statement_handle>(std::move(state), std::move(lease_token),
                                                          m_sql, prepared, cacheable);
         stmt        = prepared;

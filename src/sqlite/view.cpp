@@ -36,7 +36,7 @@
 #include <sqlite/execute.hpp>
 #include <sqlite/view.hpp>
 
-#include "sql_identifier.hpp"
+#include "sql_text.hpp"
 
 namespace {
 using sqlite::detail::quote_identifier;

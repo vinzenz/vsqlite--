@@ -6,6 +6,9 @@
 #include <sqlite/function.hpp>
 #include <sqlite/json_fts.hpp>
 #include <sqlite/query.hpp>
+#include <sqlite/transaction.hpp>
+
+#include <sqlite3.h>
 
 #include <algorithm>
 #include <array>
@@ -717,4 +720,103 @@ TEST(CommandQueryTest, GetChangesReturnsToZeroAfterResetAndRecaptures) {
     while (sibling->next_row()) {}
     EXPECT_EQ(sibling->get_changes(), 2);
     EXPECT_EQ(res->get_changes(), 0);
+}
+
+namespace {
+int scalar_int(sqlite::connection &conn, std::string const &sql) {
+    sqlite::query q(conn, sql);
+    auto res = q.get_result();
+    return res->next_row() ? res->get<int>(0) : -1;
+}
+
+bool table_exists(sqlite::connection &conn, std::string const &name) {
+    sqlite::query q(conn, "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = ?;");
+    q % name;
+    auto res = q.get_result();
+    return res->next_row() && res->get<int>(0) == 1;
+}
+} // namespace
+
+TEST(CommandQueryTest, CommandRejectsTextWithSeveralStatements) {
+    // Regression: everything after the first statement used to be ignored
+    // silently, so this created table a but never table b.
+    sqlite::connection conn(":memory:");
+    try {
+        sqlite::execute(conn, "CREATE TABLE a(x); CREATE TABLE b(x);", true);
+        FAIL() << "expected a database_exception_code";
+    } catch (sqlite::database_exception_code const &ex) {
+        EXPECT_EQ(ex.error_code(), SQLITE_ERROR);
+        EXPECT_NE(std::string(ex.what()).find("execute_script"), std::string::npos);
+        EXPECT_NE(std::string(ex.what()).find("CREATE TABLE b"), std::string::npos);
+    }
+    // Nothing ran: the text is rejected before the first statement executes.
+    EXPECT_FALSE(table_exists(conn, "a"));
+    EXPECT_THROW(sqlite::query(conn, "SELECT 1; SELECT 2;"), sqlite::database_exception);
+}
+
+TEST(CommandQueryTest, CommandAcceptsTrailingSeparatorsAndComments) {
+    sqlite::connection conn(":memory:");
+    EXPECT_NO_THROW(sqlite::execute(conn, "CREATE TABLE t(x);", true));
+    EXPECT_NO_THROW(sqlite::execute(conn, "INSERT INTO t VALUES (1);  \n ; ;", true));
+    EXPECT_NO_THROW(sqlite::execute(conn, "INSERT INTO t VALUES (2); -- trailing comment", true));
+    EXPECT_NO_THROW(sqlite::execute(conn, "INSERT INTO t VALUES (3); /* block */ ;", true));
+    EXPECT_NO_THROW(sqlite::execute(conn, "INSERT INTO t VALUES (4); /* unterminated", true));
+    EXPECT_NO_THROW(sqlite::execute(conn, "-- leading comment\nINSERT INTO t VALUES (5);", true));
+    EXPECT_NO_THROW(sqlite::execute(conn, "INSERT INTO t VALUES (';not a statement');", true));
+    EXPECT_EQ(scalar_int(conn, "SELECT COUNT(*) FROM t;"), 6);
+}
+
+TEST(CommandQueryTest, ExecuteScriptRunsEveryStatement) {
+    sqlite::connection conn(":memory:");
+    sqlite::execute_script(conn, R"sql(
+        -- schema
+        CREATE TABLE items(id INTEGER PRIMARY KEY, note TEXT);
+        CREATE INDEX items_note ON items(note);
+        /* seed data */
+        INSERT INTO items(note) VALUES ('a;b'), ('c');
+        SELECT * FROM items; -- rows are discarded
+        INSERT INTO items(note) VALUES ('d');;
+    )sql");
+    EXPECT_EQ(scalar_int(conn, "SELECT COUNT(*) FROM items;"), 3);
+    EXPECT_EQ(scalar_int(conn, "SELECT COUNT(*) FROM items WHERE note = 'a;b';"), 1);
+    // Empty and comment-only scripts are no-ops.
+    EXPECT_NO_THROW(sqlite::execute_script(conn, ""));
+    EXPECT_NO_THROW(sqlite::execute_script(conn, "  -- nothing\n /* at all */ ;"));
+}
+
+TEST(CommandQueryTest, ExecuteScriptStopsAtTheFirstFailure) {
+    sqlite::connection conn(":memory:");
+    sqlite::execute_script(conn, "CREATE TABLE t(x UNIQUE);");
+    try {
+        sqlite::execute_script(conn, "INSERT INTO t VALUES (1);\n"
+                                     "INSERT INTO t VALUES (1);\n"
+                                     "INSERT INTO t VALUES (2);");
+        FAIL() << "expected a constraint violation";
+    } catch (sqlite::database_exception_code const &ex) {
+        EXPECT_EQ(ex.error_code() & 0xff, SQLITE_CONSTRAINT);
+        EXPECT_EQ(ex.sql(), "INSERT INTO t VALUES (1);");
+    }
+    EXPECT_EQ(scalar_int(conn, "SELECT COUNT(*) FROM t;"), 1);
+
+    // A syntax error reports the statement that failed to prepare.
+    try {
+        sqlite::execute_script(conn, "INSERT INTO t VALUES (3); INSERTT INTO t VALUES (4);");
+        FAIL() << "expected a syntax error";
+    } catch (sqlite::database_exception_code const &ex) {
+        EXPECT_EQ(ex.error_code(), SQLITE_ERROR);
+        EXPECT_TRUE(ex.sql().starts_with("INSERTT INTO t VALUES (4);")) << ex.sql();
+    }
+    EXPECT_EQ(scalar_int(conn, "SELECT COUNT(*) FROM t;"), 2);
+
+    // Wrapped in a transaction, a failing script leaves nothing behind.
+    {
+        sqlite::transaction txn(conn);
+        EXPECT_THROW(sqlite::execute_script(conn, "INSERT INTO t VALUES (10); INSERT INTO t "
+                                                  "VALUES (10);"),
+                     sqlite::database_exception);
+        txn.rollback();
+    }
+    EXPECT_EQ(scalar_int(conn, "SELECT COUNT(*) FROM t;"), 2);
+    EXPECT_THROW(sqlite::execute_script(conn, std::string_view("SELECT 1;\0SELECT 2;", 19)),
+                 sqlite::database_exception);
 }

@@ -35,7 +35,7 @@
 #include <sqlite/savepoint.hpp>
 #include <sqlite/snapshot.hpp>
 
-#include "sql_identifier.hpp"
+#include "sql_text.hpp"
 
 namespace sqlite {
 inline namespace v2 {

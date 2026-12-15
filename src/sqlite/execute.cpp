@@ -29,7 +29,17 @@
  POSSIBILITY OF SUCH DAMAGE.
 
 ##############################################################################*/
+#include <sqlite/database_exception.hpp>
 #include <sqlite/execute.hpp>
+#include <sqlite/private/private_accessor.hpp>
+
+#include <sqlite3.h>
+
+#include <limits>
+#include <memory>
+#include <string>
+
+#include "sql_text.hpp"
 
 namespace sqlite {
 inline namespace v2 {
@@ -40,5 +50,58 @@ inline namespace v2 {
     }
 
     execute::~execute() {}
+
+    void execute_script(connection &con, std::string_view sql) {
+        private_accessor::acccess_check(con);
+        if (sql.find('\0') != std::string_view::npos) {
+            throw database_exception("SQL script contains a NUL character.");
+        }
+        if (sql.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            throw database_exception_code("SQL script exceeds the 2 GiB limit of SQLite",
+                                          SQLITE_TOOBIG);
+        }
+        sqlite3 *db = private_accessor::get_handle(con);
+        struct finalizer {
+            void operator()(sqlite3_stmt *stmt) const noexcept {
+                sqlite3_finalize(stmt);
+            }
+        };
+
+        char const *cursor = sql.data();
+        char const *end    = sql.data() + sql.size();
+        while (cursor < end) {
+            sqlite3_stmt *raw = nullptr;
+            char const *tail  = nullptr;
+            int err = sqlite3_prepare_v2(db, cursor, static_cast<int>(end - cursor), &raw, &tail);
+            std::unique_ptr<sqlite3_stmt, finalizer> stmt(raw);
+            if (err != SQLITE_OK) {
+                // After a failed prepare the end of the statement is unknown, so the
+                // context is the rest of the script, starting at the failing statement.
+                throw database_exception_code(
+                    sqlite3_errmsg(db), err,
+                    std::string(detail::skip_sql_trivia(
+                        std::string_view(cursor, static_cast<std::size_t>(end - cursor)))));
+            }
+            if (tail == nullptr || tail <= cursor || tail > end) {
+                tail = end; // never loop without progress
+            }
+            std::string_view text(cursor, static_cast<std::size_t>(tail - cursor));
+            cursor = tail;
+            if (!stmt) {
+                continue; // only whitespace, separators, or comments
+            }
+            if (detail::is_schema_changing_statement(text)) {
+                // Same rule as for commands: cached statements are dropped before the
+                // schema changes.
+                private_accessor::clear_statement_cache(con);
+            }
+            while ((err = sqlite3_step(stmt.get())) == SQLITE_ROW) {
+            }
+            if (err != SQLITE_DONE) {
+                throw database_exception_code(sqlite3_errmsg(db), err,
+                                              std::string(detail::skip_sql_trivia(text)));
+            }
+        }
+    }
 } // namespace v2
 } // namespace sqlite
