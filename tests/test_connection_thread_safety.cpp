@@ -96,15 +96,24 @@ TEST(ConnectionThreadSafetyTest, ReconfigureStatementCacheUnderLoad) {
     sqlite::execute(con, "CREATE TABLE t(v INTEGER);", true);
 
     std::atomic<bool> stop{false};
+    std::atomic<int> inserted{0};
+    std::atomic<int> failures{0};
     std::thread user([&] {
-        int i = 0;
-        while (!stop.load()) {
-            sqlite::command insert(con, "INSERT INTO t(v) VALUES (?);");
-            insert % ++i;
-            insert();
+        try {
+            while (!stop.load()) {
+                sqlite::command insert(con, "INSERT INTO t(v) VALUES (?);");
+                insert % (inserted.load() + 1);
+                insert();
+                inserted.fetch_add(1);
+            }
+        } catch (...) {
+            failures.fetch_add(1);
         }
     });
-    for (int i = 0; i < 200; ++i) {
+    // Keep reconfiguring until the worker made real progress, so the two
+    // threads overlap even when an optimized build would finish the loop
+    // before the worker inserted its first row.
+    for (int i = 0; failures.load() == 0 && (i < 200 || inserted.load() < 200); ++i) {
         con.configure_statement_cache(
             {.capacity = static_cast<std::size_t>(i % 4), .enabled = (i % 3) != 0});
         (void)con.statement_cache_settings();
@@ -112,7 +121,9 @@ TEST(ConnectionThreadSafetyTest, ReconfigureStatementCacheUnderLoad) {
     }
     stop.store(true);
     user.join();
-    EXPECT_GT(testhelpers::count_rows(con, "t"), 0);
+    EXPECT_EQ(failures.load(), 0);
+    EXPECT_EQ(testhelpers::count_rows(con, "t"), inserted.load());
+    EXPECT_GE(inserted.load(), 200);
 }
 
 // Pool contract under contention: a connection returns to the pool only after
