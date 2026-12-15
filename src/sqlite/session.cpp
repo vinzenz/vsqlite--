@@ -118,7 +118,7 @@ struct session_api {
     using changeset_fn = int (*)(sqlite3_session *, int *, void **);
     using patchset_fn  = int (*)(sqlite3_session *, int *, void **);
     using apply_fn     = int (*)(sqlite3 *, int, void *, int (*)(void *, const char *),
-                             int (*)(void *, int, sqlite3_changeset_iter *), void *);
+                                 int (*)(void *, int, sqlite3_changeset_iter *), void *);
     using iter_op_fn   = int (*)(sqlite3_changeset_iter *, const char **, int *, int *, int *);
 
     create_fn create         = nullptr;
@@ -310,7 +310,7 @@ inline namespace v2 {
         std::string owned = table.empty() ? std::string() : std::string(table);
         auto attach_fn    = session_symbols().attach;
         int rc            = attach_fn ? attach_fn(static_cast<sqlite3_session *>(handle_),
-                                       owned.empty() ? nullptr : owned.c_str())
+                                                  owned.empty() ? nullptr : owned.c_str())
                                       : SQLITE_ERROR;
         if (rc != SQLITE_OK) {
             throw database_exception_code(sqlite3_errmsg(state_->handle), rc);

@@ -53,8 +53,7 @@ inline namespace v2 {
         };
     } // namespace
 
-    transaction::transaction(connection &con, transaction_type type) :
-        m_con(con) {
+    transaction::transaction(connection &con, transaction_type type) : m_con(con) {
         begin(type);
     }
 

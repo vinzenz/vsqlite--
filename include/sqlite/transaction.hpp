@@ -106,9 +106,13 @@ inline namespace v2 {
          * currently active
          * \return \c true if transaction is still active, \c false otherwise
          */
-        bool isActive() const { return m_isActive; }
+        bool isActive() const {
+            return m_isActive;
+        }
 
-        bool isEnding() const { return m_isEnding; }
+        bool isEnding() const {
+            return m_isEnding;
+        }
 
         /** \brief Capture a consistent snapshot for the current transaction.
          * \param schema Database schema name (defaults to "main").

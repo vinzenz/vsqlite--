@@ -212,12 +212,14 @@ inline namespace v2 {
                         auto micros = std::chrono::microseconds{as_int64(value)};
                         return std::chrono::duration_cast<decayed>(micros);
                     } else if constexpr (detail::is_time_point_v<decayed>) {
-                        auto micros   = std::chrono::microseconds{as_int64(value)};
-                        auto duration = std::chrono::duration_cast<typename decayed::duration>(micros);
+                        auto micros = std::chrono::microseconds{as_int64(value)};
+                        auto duration =
+                            std::chrono::duration_cast<typename decayed::duration>(micros);
                         return decayed(duration);
                     } else if constexpr (std::is_enum_v<decayed>) {
                         return static_cast<decayed>(as_int64(value));
-                    } else if constexpr (std::is_integral_v<decayed> && !std::is_same_v<decayed, bool>) {
+                    } else if constexpr (std::is_integral_v<decayed> &&
+                                         !std::is_same_v<decayed, bool>) {
                         return static_cast<decayed>(as_int64(value));
                     } else if constexpr (std::is_same_v<decayed, bool>) {
                         return as_int64(value) != 0;
@@ -234,11 +236,12 @@ inline namespace v2 {
                         return as_bytes(value);
                     } else if constexpr (detail::is_byte_span_v<decayed>) {
                         auto bytes = as_bytes(value);
-                        return std::span<const std::byte>(reinterpret_cast<std::byte const *>(bytes.data()),
-                                                          bytes.size());
+                        return std::span<const std::byte>(
+                            reinterpret_cast<std::byte const *>(bytes.data()), bytes.size());
                     } else {
-                        static_assert(detail::always_false_v<decayed>,
-                                      "Unsupported type for sqlite::query::result_range::row::get<T>");
+                        static_assert(
+                            detail::always_false_v<decayed>,
+                            "Unsupported type for sqlite::query::result_range::row::get<T>");
                     }
                 }
 

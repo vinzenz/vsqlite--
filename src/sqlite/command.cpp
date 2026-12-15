@@ -46,7 +46,6 @@ inline namespace v2 {
 
     null_type nil = null_type();
 
-
     command::command(connection &con, std::string const &sql) :
         m_con(con), m_sql(sql), stmt(0), last_arg_idx(0) {
         private_accessor::acccess_check(con);

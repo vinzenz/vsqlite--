@@ -64,8 +64,8 @@ inline namespace v2 {
             // Hand ownership to SQLite before checking the result: its xDestroy callback runs
             // on failed registration, on replacement, and on connection close alike.
             int rc = sqlite3_create_function_v2(handle, name_buffer.c_str(), arity,
-                                                text_representation, user_data.get(), func,
-                                                nullptr, nullptr, user_data.get_deleter());
+                                                text_representation, user_data.get(), func, nullptr,
+                                                nullptr, user_data.get_deleter());
             user_data.release();
 
             if (rc != SQLITE_OK) {

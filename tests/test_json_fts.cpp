@@ -85,8 +85,7 @@ TEST(JsonFtsHelpersTest, JsonPathBoundLookupMatchesSpecialKeys) {
     bool const escaped_quote_supported = sqlite3_libversion_number() >= 3047000;
     for (auto const &[key, expected] : cases) {
         if (!escaped_quote_supported && key.find('"') != std::string::npos) {
-            std::cout << "skipping key containing a double quote: SQLite "
-                      << sqlite3_libversion()
+            std::cout << "skipping key containing a double quote: SQLite " << sqlite3_libversion()
                       << " does not resolve escaped quotes in JSON path labels\n";
             continue;
         }

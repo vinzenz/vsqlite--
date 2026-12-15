@@ -46,9 +46,8 @@ inline namespace v2 {
     query::~query() {}
 
     namespace {
-        void track_siblings(
-            std::shared_ptr<result_construct_params_private> const &params,
-            std::shared_ptr<result_sibling_registry_private> const &registry) {
+        void track_siblings(std::shared_ptr<result_construct_params_private> const &params,
+                            std::shared_ptr<result_sibling_registry_private> const &registry) {
             auto &live = registry->live;
             live.erase(std::remove_if(live.begin(), live.end(),
                                       [](std::weak_ptr<result_construct_params_private> const &w) {
@@ -233,7 +232,8 @@ inline namespace v2 {
                     if (!alt || alt->empty()) {
                         return {};
                     }
-                    return std::string_view(reinterpret_cast<char const *>(alt->data()), alt->size());
+                    return std::string_view(reinterpret_cast<char const *>(alt->data()),
+                                            alt->size());
                 } else if constexpr (std::is_same_v<alternative, null_t>) {
                     // Mirrors result::get_string_view on a NULL column.
                     return std::string_view("NULL");

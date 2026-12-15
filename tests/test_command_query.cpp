@@ -346,34 +346,34 @@ TEST(CommandQueryTest, ClearRemovesPreviousBindings) {
 }
 
 namespace {
-    // Shared fixture data for the postfix increment tests.
-    void fill_postfix_rows(sqlite::connection &conn) {
-        sqlite::execute(
-            conn,
-            "CREATE TABLE postfix_data(id INTEGER PRIMARY KEY, note TEXT, ratio REAL, payload BLOB, "
-            "nullable TEXT);",
-            true);
-        sqlite::command insert(
-            conn, "INSERT INTO postfix_data(note, ratio, payload, nullable) VALUES(?, ?, ?, ?);");
-        std::vector<unsigned char> blob_a{1, 2, 3};
-        std::vector<unsigned char> blob_c{9, 8, 7, 6};
-        insert % "first" % 0.25 % std::span<const unsigned char>(blob_a) % sqlite::nil;
-        insert.step_once();
-        insert.clear();
-        insert % "second" % 0.5 % sqlite::nil % "set";
-        insert.step_once();
-        insert.clear();
-        insert % "third" % 0.75 % std::span<const unsigned char>(blob_c) % sqlite::nil;
-        insert.step_once();
-    }
+// Shared fixture data for the postfix increment tests.
+void fill_postfix_rows(sqlite::connection &conn) {
+    sqlite::execute(
+        conn,
+        "CREATE TABLE postfix_data(id INTEGER PRIMARY KEY, note TEXT, ratio REAL, payload BLOB, "
+        "nullable TEXT);",
+        true);
+    sqlite::command insert(
+        conn, "INSERT INTO postfix_data(note, ratio, payload, nullable) VALUES(?, ?, ?, ?);");
+    std::vector<unsigned char> blob_a{1, 2, 3};
+    std::vector<unsigned char> blob_c{9, 8, 7, 6};
+    insert % "first" % 0.25 % std::span<const unsigned char>(blob_a) % sqlite::nil;
+    insert.step_once();
+    insert.clear();
+    insert % "second" % 0.5 % sqlite::nil % "set";
+    insert.step_once();
+    insert.clear();
+    insert % "third" % 0.75 % std::span<const unsigned char>(blob_c) % sqlite::nil;
+    insert.step_once();
+}
 } // namespace
 
 TEST(CommandQueryTest, PostfixIncrementYieldsRowBeforeAdvance) {
     sqlite::connection conn(":memory:");
     fill_postfix_rows(conn);
 
-    sqlite::query q(
-        conn, "SELECT id, note, ratio, payload, nullable FROM postfix_data ORDER BY id;");
+    sqlite::query q(conn,
+                    "SELECT id, note, ratio, payload, nullable FROM postfix_data ORDER BY id;");
     auto rows = q.each();
     auto it   = rows.begin();
     auto last = rows.end();
@@ -394,8 +394,8 @@ TEST(CommandQueryTest, PostfixIncrementPreservesTypedRowValues) {
     fill_postfix_rows(conn);
     std::vector<unsigned char> blob_a{1, 2, 3};
 
-    sqlite::query q(
-        conn, "SELECT id, note, ratio, payload, nullable FROM postfix_data ORDER BY id;");
+    sqlite::query q(conn,
+                    "SELECT id, note, ratio, payload, nullable FROM postfix_data ORDER BY id;");
     auto rows = q.each();
     auto it   = rows.begin();
 
@@ -422,8 +422,8 @@ TEST(CommandQueryTest, PostfixIncrementOnEndIteratorIsHarmless) {
     sqlite::connection conn(":memory:");
     fill_postfix_rows(conn);
 
-    sqlite::query q(
-        conn, "SELECT id, note, ratio, payload, nullable FROM postfix_data ORDER BY id;");
+    sqlite::query q(conn,
+                    "SELECT id, note, ratio, payload, nullable FROM postfix_data ORDER BY id;");
     auto rows = q.each();
     auto it   = rows.begin();
     std::advance(it, 3);
@@ -452,11 +452,10 @@ TEST(CommandQueryTest, ResultRangeIteratorSatisfiesInputIteratorRequirements) {
     auto rows  = q.each();
     auto first = rows.begin();
     auto last  = rows.end();
-    int sum    = std::accumulate(
-        first, last, 0,
-        [](int acc, sqlite::query::result_range::row_view const &row) {
-            return acc + row.get<int>(0);
-        });
+    int sum    = std::accumulate(first, last, 0,
+                                 [](int acc, sqlite::query::result_range::row_view const &row) {
+                                  return acc + row.get<int>(0);
+                                 });
     EXPECT_EQ(sum, 15);
 
     sqlite::query distance_query(conn, "SELECT v FROM nums;");
@@ -465,8 +464,7 @@ TEST(CommandQueryTest, ResultRangeIteratorSatisfiesInputIteratorRequirements) {
 
     sqlite::query count_query(conn, "SELECT v FROM nums;");
     auto count_rows = count_query.each();
-    EXPECT_EQ(std::count_if(count_rows.begin(),
-                            count_rows.end(),
+    EXPECT_EQ(std::count_if(count_rows.begin(), count_rows.end(),
                             [](sqlite::query::result_range::row_view const &row) {
                                 return row.get<int>(0) % 2 == 0;
                             }),
@@ -562,14 +560,13 @@ TEST(CommandQueryTest, ResetPreservesBoundParameters) {
 
 TEST(CommandQueryTest, ResetAfterSteppingErrorReportsErrorAndKeepsCursorUsable) {
     sqlite::connection conn(":memory:");
-    sqlite::create_function(
-        conn, "fail_once", [failed = false]() mutable -> std::int64_t {
-            if (!failed) {
-                failed = true;
-                throw sqlite::database_exception("fail_once evaluation failed");
-            }
-            return 7;
-        });
+    sqlite::create_function(conn, "fail_once", [failed = false]() mutable -> std::int64_t {
+        if (!failed) {
+            failed = true;
+            throw sqlite::database_exception("fail_once evaluation failed");
+        }
+        return 7;
+    });
 
     sqlite::query q(conn, "SELECT fail_once() UNION ALL SELECT 8;");
     auto res = q.get_result();
@@ -708,7 +705,8 @@ TEST(CommandQueryTest, GetChangesReturnsToZeroAfterResetAndRecaptures) {
     auto res     = q.get_result();
     auto sibling = q.get_result();
 
-    while (res->next_row()) {}
+    while (res->next_row()) {
+    }
     EXPECT_EQ(res->get_changes(), 2);
 
     // The rewind restarts the statement, so the captured count starts over for this
@@ -717,7 +715,8 @@ TEST(CommandQueryTest, GetChangesReturnsToZeroAfterResetAndRecaptures) {
     EXPECT_EQ(res->get_changes(), 0);
     EXPECT_EQ(sibling->get_changes(), 0);
 
-    while (sibling->next_row()) {}
+    while (sibling->next_row()) {
+    }
     EXPECT_EQ(sibling->get_changes(), 2);
     EXPECT_EQ(res->get_changes(), 0);
 }
