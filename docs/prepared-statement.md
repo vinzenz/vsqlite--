@@ -160,10 +160,7 @@ the `prepared_statement` object and the `sqlite::connection` facade: destroying 
 facade defers the native cleanup until the last cursor or result is destroyed, and an
 already created cursor keeps reading correct data. The `prepared_statement` object
 itself still borrows the connection, so destroy or stop using it before the facade.
-An explicit `close()` of the connection behaves the opposite way: it rejects with an
-error naming the number of statements still in use while a statement or cursor is
-live, and succeeds once they are gone; destroying the facade never rejects. Rows and
-row views still borrow from their cursor; use the owning `row` snapshot when values
+Destroying the facade never fails. Rows and row views still borrow from their cursor; use the owning `row` snapshot when values
 must outlive the iteration. A connection leased from a pool returns to the pool only
 after the lease and every cursor or statement created from it are destroyed.
 

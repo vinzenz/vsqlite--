@@ -75,7 +75,7 @@ inline namespace v2 {
         failed     ///< Last execution raised an error; call reset().
     };
 
-    /** \brief Result of a \ref prepared_statement::execute call.
+    /** \brief Result of a prepared_statement::execute() call.
      *
      * The affected-row count is captured while the statement's own completion is still the
      * connection's most recent one, so statements executed afterwards cannot overwrite it.
@@ -111,7 +111,7 @@ inline namespace v2 {
         };
     } // namespace detail
 
-    /** \brief Move-only cursor over the rows of one \ref prepared_statement::rows call.
+    /** \brief Move-only cursor over the rows of one prepared_statement::rows() call.
      *
      * The cursor owns the active execution for its whole lifetime: until it is destroyed,
      * the statement stays in the \ref execution_state::executing state and every other
@@ -234,7 +234,7 @@ inline namespace v2 {
 
         /** \brief Returns a cursor over the rows produced with the manually bound values.
          *
-         * Same completeness rule as the zero-argument \ref execute: every parameter must
+         * Same completeness rule as the zero-argument execute(): every parameter must
          * have been bound manually beforehand.
          */
         cursor rows();

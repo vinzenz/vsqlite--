@@ -1,5 +1,42 @@
 # vsqlite++ (unreleased)
 
+- Fixed data races in the statement cache found by ThreadSanitizer: the cache now holds its
+  lock only for bookkeeping and never while SQLite runs, statements are reset and finalized
+  outside of it, and the cache can be reconfigured while other threads return statements.
+  CI now runs the whole test suite under ThreadSanitizer as well.
+- Fixed text and blob values larger than 2 GiB being silently truncated (a 4 GiB + 5 byte
+  string was stored as 5 bytes). Values are bound and returned with SQLite's 64-bit APIs and
+  anything above SQLite's length limit is rejected with `SQLITE_TOOBIG`; changesets larger
+  than 2 GiB are rejected instead of truncated.
+- Fixed SQL text with several statements running only the first one without any error.
+  Commands now reject such text with a `database_exception_code`; trailing `;` and comments
+  are still accepted. The new `sqlite::execute_script()` runs every statement of a script.
+  **Behavior change:** code that relied on the extra statements being ignored now throws.
+- Fixed a heap-use-after-free when a `sqlite::session` or `sqlite::backup` outlived its
+  `sqlite::connection` object. Both now keep the native handle alive until they are destroyed.
+- Fixed `sqlite::connection_pool` handing a transaction left open by one borrower to the next
+  one: returned connections are rolled back (and replaced if that fails). A factory that
+  returns no connection now makes `acquire()` throw instead of producing a lease that crashes
+  on use and permanently shrinking the pool.
+- Added `connection_pool::try_acquire()` and `try_acquire_for(timeout)`, plus
+  `lease::valid()`, `operator bool`, and `get()`; dereferencing an empty lease throws.
+- Added `connection::set_busy_timeout()` so connections sharing a database file wait for
+  locks instead of failing immediately with `SQLITE_BUSY`.
+- Fixed `query::each(args...)` failing with `SQLITE_MISUSE` when called a second time on the
+  same query. It now rewinds the statement first, like the variadic `command::operator()`.
+  A variadic call whose binding throws no longer shifts the arguments of the next call.
+- Fixed savepoint names being inserted into SQL unquoted, which broke names with spaces,
+  quotes, or keywords. Empty names are rejected.
+- Fixed `get_wal_mode()` throwing for databases with `journal_mode=OFF`; `wal_mode` gains an
+  `off` value.
+- Fixed `configure_threading()` calling `sqlite3_shutdown()` while connections were open
+  (undefined behavior in SQLite). It now refuses to switch modes while connections opened by
+  VSQLite++ exist, and `current_threading_mode()` reports the SQLite build's default instead
+  of always claiming `serialized`.
+- Faster result reading: no type-erased call per column access, no per-result copy of the
+  SQL text, and allocation-free column lookup by name (about 8% to 24% less time in the read
+  benchmarks).
+- New CMake option `VSQLITE_WARNINGS_AS_ERRORS`. CI also builds with the latest GCC and Clang.
 - Fixed optional SQLite APIs (sessions, snapshots, serialization) being reported as unavailable
   when VSQLite++ and SQLite are linked statically into an executable that does not export its own
   symbols. APIs that the build confirms are provided by the selected SQLite library are now
@@ -13,8 +50,10 @@
 - Fixed statements returned to the statement cache while their cursor was still on a
   row keeping the implicit read transaction open, which blocked writers on other
   connections until the cache was cleared. Statements are now reset and their bindings
-  cleared before being retained, statements that fail to reset are finalized instead of
-  cached, and statement cleanup no longer lets exceptions escape through destructors.
+  cleared before being retained, and statement cleanup no longer lets exceptions escape
+  through destructors. A reset that reports the error of the last evaluation still rewinds
+  the statement, so it stays cached; the error goes to the cache's error hook, and nothing
+  is printed to `std::cerr` any more.
 - Fixed `sqlite::result::reset()` only clearing the end flag without rewinding the underlying
   prepared statement, which made a partially consumed cursor continue from the next row instead
   of restarting from the first row. Reset errors of the last evaluation are now reported with a

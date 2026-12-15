@@ -108,14 +108,15 @@ inline namespace v2 {
      * that window.
      *
      * Lifetime and cleanup: the facade shares its internal state with every
-     * active statement and result. Destroying the facade defers the native
-     * cleanup until the last dependent statement or result is destroyed, so
-     * an already created cursor keeps working even though new use through the
-     * destroyed facade is no longer possible. An explicit close() behaves the
-     * other way round: it rejects the call with a busy error while statements
-     * are still in use (naming how many), and closes the connection as
-     * before when none are. close() stays idempotent and reports a failed
-     * close again on retry.
+     * active statement, result, session, and backup. Destroying the facade
+     * defers the native cleanup until the last dependent is destroyed, so an
+     * already created cursor keeps working even though new use through the
+     * destroyed facade is no longer possible.
+     *
+     * Threading: the native handle is opened with SQLITE_OPEN_FULLMUTEX, but
+     * the facade and the objects created from it are not synchronized. Use a
+     * connection from one thread at a time, or hand it between threads with
+     * sqlite::connection_pool.
      *
      * An object of this class is not copyable
      */

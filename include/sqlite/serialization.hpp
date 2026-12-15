@@ -105,6 +105,8 @@ inline namespace v2 {
     /**
      * @brief Deprecated raw-flag adapter of @ref serialize.
      *
+     * @param con Connection to serialize.
+     * @param schema Logical database name (e.g. `"main"` or `"temp"`).
      * @param flags SQLite serialization flags; only `SQLITE_SERIALIZE_NOCOPY` has a
      *              meaning and maps to `serialize_options::use_connection_image`.
      * @deprecated Pass @ref serialize_options instead. The typed options preserve the

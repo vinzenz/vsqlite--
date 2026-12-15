@@ -165,9 +165,10 @@ inline namespace v2 {
          */
         void bind(int idx, double v);
 
-        /** \brief binds the text/string v to the given 1 based index
+        /** \brief binds the text/string \p text to the given 1 based index
          * \param idx 1 based index of the placeholder within the sql statement
-         * \param v text/string value which should replace the placeholder
+         * \param text text/string value which should replace the placeholder; SQLite
+         *        copies it, so it only has to live for the duration of the call
          */
         template <typename Text>
             requires std::convertible_to<Text, std::string_view>
